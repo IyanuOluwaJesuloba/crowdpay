@@ -564,13 +564,21 @@ export default function CampaignComments({ campaignId, campaign }) {
           Loading Q&A comments…
         </p>
       )}
-      {error && (
-        <p className="alert alert--error" style={{ fontSize: '0.82rem' }}>
-          {error}
-        </p>
+      {error && !loading && (
+        <div role="alert" className="alert alert--error" style={{ fontSize: '0.82rem' }}>
+          <span>{error}</span>{' '}
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={load}
+            style={{ fontSize: '0.8rem', padding: '0.2rem 0.5rem', marginLeft: '0.5rem' }}
+          >
+            Retry
+          </button>
+        </div>
       )}
 
-      {!loading && topLevel.length === 0 && (
+      {!loading && !error && topLevel.length === 0 && (
         <p
           style={{
             color: 'var(--color-text-hint)',

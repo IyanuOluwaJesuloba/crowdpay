@@ -124,7 +124,8 @@ export default function CampaignAnalyticsTab({
                       1
                     );
                     const barWidth = 600 / Math.max(analytics.dailyTotals.length, 1);
-                    const barHeight = Math.max(5, (Number(day.total_amount) / maxAmount) * 150);
+                    const amount = Number(day.total_amount) || 0;
+                    const barHeight = amount > 0 ? Math.max(5, (amount / maxAmount) * 150) : 0;
                     const y = 150 - barHeight;
                     const x = i * barWidth;
                     return (

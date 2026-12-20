@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../services/api';
 import {
   ResponsiveContainer,
@@ -17,12 +17,13 @@ export default function VelocityWidget({ campaignId }) {
   const [viewMode, setViewMode] = useState('7d');
   const [thresholdInput, setThresholdInput] = useState('');
   const [savingThreshold, setSavingThreshold] = useState(false);
+  const thresholdDirtyRef = useRef(false);
 
   const fetchVelocity = useCallback(async () => {
     try {
       const res = await api.getCampaignVelocity(campaignId);
       setData(res);
-      if (res?.alerts?.threshold !== undefined) {
+      if (!thresholdDirtyRef.current && res?.alerts?.threshold !== undefined) {
         setThresholdInput(res.alerts.threshold);
       }
     } catch (err) {
@@ -44,6 +45,8 @@ export default function VelocityWidget({ campaignId }) {
     setSavingThreshold(true);
     try {
       const res = await api.updateVelocityThreshold(campaignId, Number(thresholdInput));
+      thresholdDirtyRef.current = false;
+      setThresholdInput(res.threshold);
       setData((prev) => ({
         ...prev,
         alerts: {
@@ -225,7 +228,10 @@ export default function VelocityWidget({ campaignId }) {
           min="0"
           step="any"
           value={thresholdInput}
-          onChange={(e) => setThresholdInput(e.target.value)}
+          onChange={(e) => {
+            thresholdDirtyRef.current = true;
+            setThresholdInput(e.target.value);
+          }}
           style={{ width: '100px', padding: '0.3rem 0.5rem', fontSize: '0.85rem' }}
         />
         <button
