@@ -153,3 +153,52 @@ describe('NotificationSettings — per-campaign overrides (#961)', () => {
     expect(await screen.findByRole('heading', { name: SECTION_HEADING })).toBeInTheDocument();
   });
 });
+
+describe('NotificationSettings — ordered preference saves', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.getNotificationPreferences.mockResolvedValue(DEFAULTS);
+    api.getMyCommunicationPreferences.mockResolvedValue({ campaigns: [] });
+  });
+
+  it('keeps later toggle and preset choices when an earlier save is delayed and fails', async () => {
+    let rejectFirstSave;
+    api.updateNotificationPreference
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirstSave = reject;
+          })
+      )
+      .mockResolvedValue({});
+
+    renderWithProviders(<NotificationSettings />);
+    const user = userEvent.setup();
+    const checkboxes = await screen.findAllByRole('checkbox');
+
+    await user.click(checkboxes[0]);
+    await waitFor(() => expect(api.updateNotificationPreference).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: 'Email me everything' }));
+    await user.click(checkboxes[1]);
+
+    // Saves are issued in intent order; later choices remain optimistic while
+    // the first request is still pending.
+    expect(api.updateNotificationPreference).toHaveBeenCalledTimes(1);
+    expect(checkboxes[0]).toBeChecked();
+    expect(checkboxes[1]).not.toBeChecked();
+
+    rejectFirstSave(new Error('Network error'));
+
+    await waitFor(() => expect(api.updateNotificationPreference).toHaveBeenCalledTimes(3));
+    expect(api.updateNotificationPreference).toHaveBeenLastCalledWith({
+      campaign_updates: true,
+      refunds: false,
+      disputes: true,
+      milestones: true,
+      marketing: true,
+      category_digest: true,
+    });
+    expect(checkboxes[0]).toBeChecked();
+    expect(checkboxes[1]).not.toBeChecked();
+  });
+});
