@@ -137,3 +137,93 @@ test('getTeamPage handles zero targets without dividing by zero', async () => {
   assert.equal(page.members[0].progress_percent, 0);
   assert.equal(page.totals.progress_percent, 0);
 });
+
+const MEMBER_ID_2 = '33333333-3333-3333-3333-333333333333';
+
+function teamPageFixture(campaigns) {
+  return buildService([
+    {
+      rows: campaigns.map((campaign, index) => ({
+        member_campaign_id: campaign.id,
+        role: 'member',
+        display_order: index,
+      })),
+      rowCount: campaigns.length,
+    },
+    { rows: campaigns, rowCount: campaigns.length },
+  ]).service.getTeamPage(PARENT_ID);
+}
+
+test('getTeamPage keeps single-asset rollup behaviour (#1501)', async () => {
+  const page = await teamPageFixture([
+    {
+      id: MEMBER_ID,
+      title: 'A',
+      target_amount: '100',
+      raised_amount: '40',
+      asset_type: 'XLM',
+      status: 'active',
+    },
+    {
+      id: MEMBER_ID_2,
+      title: 'B',
+      target_amount: '100',
+      raised_amount: '60',
+      asset_type: 'XLM',
+      status: 'active',
+    },
+  ]);
+
+  assert.equal(page.totals.target_amount, 200);
+  assert.equal(page.totals.raised_amount, 100);
+  assert.equal(page.totals.progress_percent, 50);
+  assert.equal(page.totals.asset_type, 'XLM');
+  assert.deepEqual(page.totals.by_asset.XLM, {
+    asset_type: 'XLM',
+    target_amount: 200,
+    raised_amount: 100,
+    member_count: 2,
+    progress_percent: 50,
+  });
+});
+
+test('getTeamPage groups mixed-asset rollups by asset with no combined ratio (#1501)', async () => {
+  const page = await teamPageFixture([
+    {
+      id: MEMBER_ID,
+      title: 'A',
+      target_amount: '100',
+      raised_amount: '40',
+      asset_type: 'XLM',
+      status: 'active',
+    },
+    {
+      id: MEMBER_ID_2,
+      title: 'B',
+      target_amount: '50',
+      raised_amount: '50',
+      asset_type: 'USDC',
+      status: 'active',
+    },
+  ]);
+
+  assert.equal(page.totals.target_amount, null);
+  assert.equal(page.totals.raised_amount, null);
+  assert.equal(page.totals.progress_percent, null);
+  assert.equal(page.totals.asset_type, null);
+  assert.equal(page.totals.member_count, 2);
+  assert.deepEqual(page.totals.by_asset.XLM, {
+    asset_type: 'XLM',
+    target_amount: 100,
+    raised_amount: 40,
+    member_count: 1,
+    progress_percent: 40,
+  });
+  assert.deepEqual(page.totals.by_asset.USDC, {
+    asset_type: 'USDC',
+    target_amount: 50,
+    raised_amount: 50,
+    member_count: 1,
+    progress_percent: 100,
+  });
+});

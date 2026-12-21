@@ -123,23 +123,40 @@ async function getTeamPage(parentCampaignId) {
         : 0,
   }));
 
-  const totals = items.reduce(
-    (accumulator, item) => ({
-      target_amount: accumulator.target_amount + Number(item.target_amount || 0),
-      raised_amount: accumulator.raised_amount + Number(item.raised_amount || 0),
-    }),
-    { target_amount: 0, raised_amount: 0 }
-  );
+  // Roll up per asset: amounts in different units (e.g. XLM vs USDC) must
+  // never be summed into one total or percent without conversion (#1501).
+  const byAsset = {};
+  for (const item of items) {
+    const asset = item.asset_type || 'XLM';
+    if (!byAsset[asset]) {
+      byAsset[asset] = { asset_type: asset, target_amount: 0, raised_amount: 0, member_count: 0 };
+    }
+    byAsset[asset].target_amount += Number(item.target_amount || 0);
+    byAsset[asset].raised_amount += Number(item.raised_amount || 0);
+    byAsset[asset].member_count += 1;
+  }
+  for (const group of Object.values(byAsset)) {
+    group.progress_percent =
+      group.target_amount > 0
+        ? Math.min(100, (group.raised_amount / group.target_amount) * 100)
+        : 0;
+  }
+
+  const assetGroups = Object.values(byAsset);
+  const isMixedAsset = assetGroups.length > 1;
+  // Homogeneous teams keep the existing single-total shape. Mixed teams get
+  // null combined fields so no caller can present one combined ratio; the
+  // per-asset groups in by_asset are the totals to display.
+  const single = assetGroups[0] || { target_amount: 0, raised_amount: 0, progress_percent: 0 };
 
   return {
     members: items,
     totals: {
-      target_amount: totals.target_amount,
-      raised_amount: totals.raised_amount,
-      progress_percent:
-        totals.target_amount > 0
-          ? Math.min(100, (totals.raised_amount / totals.target_amount) * 100)
-          : 0,
+      target_amount: isMixedAsset ? null : single.target_amount,
+      raised_amount: isMixedAsset ? null : single.raised_amount,
+      progress_percent: isMixedAsset ? null : single.progress_percent,
+      asset_type: isMixedAsset ? null : (assetGroups[0]?.asset_type ?? null),
+      by_asset: byAsset,
       member_count: items.length,
     },
   };

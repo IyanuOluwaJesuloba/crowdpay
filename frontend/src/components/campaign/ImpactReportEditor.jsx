@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import SimpleMDEEditor from 'react-simplemde-editor';
 import DOMPurify from 'dompurify';
 import 'easymde/dist/easymde.min.css';
@@ -25,6 +25,27 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
   const [lastSaved, setLastSaved] = useState(existingReport?.updatedAt ?? null);
   const [showPublishConfirm, setShowPublishConfirm] = useState(false);
   const { showToast } = useToast();
+  const writeTabRef = useRef(null);
+  const previewTabRef = useRef(null);
+
+  // Roving-tabindex tab keyboard support: arrows/Home/End move between the
+  // Write and Preview tabs and activate the newly focused mode. Content
+  // lives in component state, so switching modes preserves it.
+  const handleTabKeyDown = (event) => {
+    const modes = ['write', 'preview'];
+    const currentIndex = modes.indexOf(tab);
+    let nextIndex = null;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % modes.length;
+    else if (event.key === 'ArrowLeft')
+      nextIndex = (currentIndex - 1 + modes.length) % modes.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = modes.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextMode = modes[nextIndex];
+    setTab(nextMode);
+    (nextMode === 'write' ? writeTabRef : previewTabRef).current?.focus();
+  };
 
   // Auto-save draft every 30 seconds
   useEffect(() => {
@@ -147,9 +168,20 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
       <h2>Create Impact Report</h2>
 
       {/* Tabs */}
-      <div style={{ display: 'flex', gap: '1rem', borderBottom: '1px solid var(--color-border)' }}>
+      <div
+        role="tablist"
+        aria-label="Impact report editor mode"
+        onKeyDown={handleTabKeyDown}
+        style={{ display: 'flex', gap: '1rem', borderBottom: '1px solid var(--color-border)' }}
+      >
         <button
           type="button"
+          role="tab"
+          id="impact-report-write-tab"
+          aria-selected={tab === 'write'}
+          aria-controls="impact-report-write-panel"
+          tabIndex={tab === 'write' ? 0 : -1}
+          ref={writeTabRef}
           onClick={() => setTab('write')}
           style={{
             background: 'none',
@@ -166,6 +198,12 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
         </button>
         <button
           type="button"
+          role="tab"
+          id="impact-report-preview-tab"
+          aria-selected={tab === 'preview'}
+          aria-controls="impact-report-preview-panel"
+          tabIndex={tab === 'preview' ? 0 : -1}
+          ref={previewTabRef}
           onClick={() => setTab('preview')}
           style={{
             background: 'none',
@@ -184,7 +222,12 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
 
       {/* Write Tab */}
       {tab === 'write' && (
-        <div style={{ marginTop: '1.5rem' }}>
+        <div
+          role="tabpanel"
+          id="impact-report-write-panel"
+          aria-labelledby="impact-report-write-tab"
+          style={{ marginTop: '1.5rem' }}
+        >
           <div style={{ marginBottom: '1.5rem' }}>
             <label
               htmlFor="report-title"
@@ -419,7 +462,12 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
 
       {/* Preview Tab */}
       {tab === 'preview' && (
-        <div style={{ marginTop: '1.5rem' }}>
+        <div
+          role="tabpanel"
+          id="impact-report-preview-panel"
+          aria-labelledby="impact-report-preview-tab"
+          style={{ marginTop: '1.5rem' }}
+        >
           <div style={{ marginBottom: '2rem' }}>
             <h2>{title || '(No title)'}</h2>
             {summary && (
