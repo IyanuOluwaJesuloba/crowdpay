@@ -55,7 +55,12 @@ function daysSince(dateStr) {
   return Math.floor((new Date() - new Date(dateStr)) / (1000 * 60 * 60 * 24));
 }
 
-function buildActionItems(campaigns, milestonesByCampaign, lastUpdateByCampaign) {
+export function buildActionItems(
+  campaigns,
+  milestonesByCampaign,
+  lastUpdateByCampaign,
+  unavailableUpdateCampaignIds = new Set()
+) {
   const items = [];
 
   campaigns.forEach((campaign) => {
@@ -88,7 +93,14 @@ function buildActionItems(campaigns, milestonesByCampaign, lastUpdateByCampaign)
     const lastUpdate = lastUpdateByCampaign[campaign.id];
     const campaignAgeDays = daysSince(campaign.created_at) ?? 0;
     const sinceUpdateDays = lastUpdate ? daysSince(lastUpdate.created_at) : campaignAgeDays;
-    if (campaignAgeDays >= 7 && (sinceUpdateDays === null || sinceUpdateDays >= 10)) {
+    // A failed updates read is not evidence the creator has not posted:
+    // suppress the missed-update reminder for that campaign (#1497). A
+    // successful empty result still falls through and reminds as before.
+    if (
+      !unavailableUpdateCampaignIds.has(campaign.id) &&
+      campaignAgeDays >= 7 &&
+      (sinceUpdateDays === null || sinceUpdateDays >= 10)
+    ) {
       items.push({
         key: `update-${campaign.id}`,
         priority: 1,
@@ -126,9 +138,10 @@ function buildActionItems(campaigns, milestonesByCampaign, lastUpdateByCampaign)
   return items.sort((a, b) => a.priority - b.priority);
 }
 
-function ActionCenter({ campaigns }) {
+export function ActionCenter({ campaigns }) {
   const [milestonesByCampaign, setMilestonesByCampaign] = useState({});
   const [lastUpdateByCampaign, setLastUpdateByCampaign] = useState({});
+  const [unavailableUpdateCampaignIds, setUnavailableUpdateCampaignIds] = useState(new Set());
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
@@ -142,20 +155,26 @@ function ActionCenter({ campaigns }) {
       activeCampaigns.map((c) =>
         Promise.all([
           api.getMilestones(c.id).catch(() => []),
-          api.getCampaignUpdates(c.id, { limit: 1 }).catch(() => null),
+          api.getCampaignUpdates(c.id, { limit: 1 }).catch(() => ({ unavailable: true })),
         ]).then(([milestones, updatesRes]) => [c.id, milestones, updatesRes])
       )
     ).then((results) => {
       if (cancelled) return;
       const milestoneMap = {};
       const updateMap = {};
+      const unavailableIds = new Set();
       results.forEach(([id, milestones, updatesRes]) => {
         milestoneMap[id] = milestones || [];
+        if (updatesRes?.unavailable) {
+          unavailableIds.add(id);
+          return;
+        }
         const updates = Array.isArray(updatesRes) ? updatesRes : updatesRes?.updates;
         if (updates && updates.length > 0) updateMap[id] = updates[0];
       });
       setMilestonesByCampaign(milestoneMap);
       setLastUpdateByCampaign(updateMap);
+      setUnavailableUpdateCampaignIds(unavailableIds);
       setLoaded(true);
     });
     return () => {
@@ -165,7 +184,12 @@ function ActionCenter({ campaigns }) {
 
   if (!loaded) return null;
 
-  const items = buildActionItems(campaigns, milestonesByCampaign, lastUpdateByCampaign);
+  const items = buildActionItems(
+    campaigns,
+    milestonesByCampaign,
+    lastUpdateByCampaign,
+    unavailableUpdateCampaignIds
+  );
   if (items.length === 0) return null;
 
   return (

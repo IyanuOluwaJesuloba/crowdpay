@@ -24,7 +24,15 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
   const [isPublishing, setIsPublishing] = useState(false);
   const [lastSaved, setLastSaved] = useState(existingReport?.updatedAt ?? null);
   const [showPublishConfirm, setShowPublishConfirm] = useState(false);
+  // Keep the created report's ID in state (#1491): assigning to the
+  // existingReport prop binding is lost on rerender, so a later save could
+  // POST a duplicate instead of updating the same report.
+  const [reportId, setReportId] = useState(existingReport?.id ?? null);
   const { showToast } = useToast();
+
+  useEffect(() => {
+    if (existingReport?.id) setReportId(existingReport.id);
+  }, [existingReport?.id]);
 
   // Auto-save draft every 30 seconds
   useEffect(() => {
@@ -42,7 +50,7 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
 
     setIsSaving(true);
     try {
-      if (existingReport?.id) {
+      if (reportId || existingReport?.id) {
         // Update existing draft
         await api.put(`/campaigns/${campaignId}/impact-report`, {
           title,
@@ -58,10 +66,8 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
           summary,
           milestones,
         });
-        // Update local state with new report ID
-        if (!existingReport) {
-          existingReport = { id: response.id };
-        }
+        const createdId = response?.id ?? response?.data?.id;
+        if (createdId) setReportId(createdId);
       }
       setLastSaved(new Date());
       showToast('Draft saved', 'success');
