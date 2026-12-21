@@ -936,5 +936,9 @@
       "media": "Ajouter la description et les médias de la campagne",
       "launch": "Aperçu et lancement"
     }
+  },
+  "impactReport": {
+    "publishedOn": "Publié le {{date}}",
+    "achievedOn": "Atteint le {{date}}"
   }
 }

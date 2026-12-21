@@ -146,6 +146,24 @@ describe('NotificationSettings — per-campaign overrides (#961)', () => {
     expect(api.getNotificationPreferences).toHaveBeenCalledTimes(1);
   });
 
+  it('shows unsubscribe failure and loads preferences with a link back to settings', async () => {
+    api.unsubscribeEmail.mockRejectedValue(new Error('Unsubscribe link expired'));
+    api.getMyCommunicationPreferences.mockResolvedValue({ campaigns: [] });
+
+    renderWithProviders(<NotificationSettings />, {
+      route: '/settings/notifications?email=alice%40example.com&category=marketing&sig=invalid',
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unsubscribe link expired');
+    expect(await screen.findByRole('heading', { name: 'Email Notifications' })).toBeInTheDocument();
+    expect(api.getNotificationPreferences).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByRole('link', { name: 'Open notification preferences' }));
+
+    await waitFor(() => expect(api.getNotificationPreferences).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('heading', { name: 'Email Notifications' })).toBeInTheDocument();
+  });
+
   it('renders the per-campaign section heading', async () => {
     api.getMyCommunicationPreferences.mockResolvedValue({ campaigns: [] });
     renderWithProviders(<NotificationSettings />);

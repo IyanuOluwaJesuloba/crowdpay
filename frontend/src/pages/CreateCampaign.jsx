@@ -120,6 +120,11 @@ export default function CreateCampaign() {
   const [draftSaving, setDraftSaving] = useState(false);
   const [draftId, setDraftId] = useState(null);
   const [templates, setTemplates] = useState([]);
+  const [templatesStatus, setTemplatesStatus] = useState('loading');
+  const templatesRequest = useRef(0);
+  const [createdCampaign, setCreatedCampaign] = useState(null);
+  const [failedTranslationLocales, setFailedTranslationLocales] = useState([]);
+  const [retryingTranslations, setRetryingTranslations] = useState(false);
 
   // Local storage save (immediate indicator, updated by server save)
   const localSaveTimer = useRef(null);
@@ -263,16 +268,26 @@ export default function CreateCampaign() {
       .catch(() => {});
   }, [user, updateUser]);
 
-  useEffect(() => {
-    let cancelled = false;
+  function loadTemplates() {
+    const request = ++templatesRequest.current;
+    setTemplatesStatus('loading');
     api
       .getCampaignTemplates()
       .then((result) => {
-        if (!cancelled) setTemplates(Array.isArray(result) ? result : []);
+        if (request !== templatesRequest.current) return;
+        setTemplates(Array.isArray(result) ? result : []);
+        setTemplatesStatus('ready');
       })
-      .catch(() => {});
+      .catch(() => {
+        if (request !== templatesRequest.current) return;
+        setTemplatesStatus('error');
+      });
+  }
+
+  useEffect(() => {
+    loadTemplates();
     return () => {
-      cancelled = true;
+      templatesRequest.current += 1;
     };
   }, []);
 
@@ -582,8 +597,41 @@ export default function CreateCampaign() {
     return true;
   }
 
+  async function saveTranslations(campaignId, locales) {
+    const failed = [];
+    for (const locale of locales) {
+      const trans = translations[locale];
+      try {
+        await api.saveCampaignTranslation(campaignId, {
+          locale,
+          title: trans.title.trim(),
+          description: trans.description?.trim() || null,
+          milestone_titles: trans.milestone_titles || [],
+        });
+      } catch {
+        failed.push(locale);
+      }
+    }
+    return failed;
+  }
+
+  function goToCampaign(campaignId, coverUploadError) {
+    navigate(`/campaigns/${campaignId}`, {
+      state: { created: true, coverUploadError: coverUploadError || undefined },
+    });
+  }
+
+  async function retryFailedTranslations() {
+    setRetryingTranslations(true);
+    const stillFailed = await saveTranslations(createdCampaign.id, failedTranslationLocales);
+    setRetryingTranslations(false);
+    setFailedTranslationLocales(stillFailed);
+    if (!stillFailed.length) goToCampaign(createdCampaign.id, createdCampaign.coverUploadError);
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
+    if (createdCampaign) return;
     if (!validateStep1() || !validateStep2() || !validateMilestones() || !validateTiers()) return;
 
     if (!duplicateWarning) {
@@ -649,21 +697,10 @@ export default function CreateCampaign() {
           : undefined,
       });
 
-      // Save any translations added during creation
-      for (const [locale, trans] of Object.entries(translations)) {
-        if (trans && trans.title && trans.title.trim()) {
-          try {
-            await api.saveCampaignTranslation(campaign.id, {
-              locale,
-              title: trans.title.trim(),
-              description: trans.description?.trim() || null,
-              milestone_titles: trans.milestone_titles || [],
-            });
-          } catch {
-            // Non-fatal: translation can be added/edited in campaign settings
-          }
-        }
-      }
+      const pendingLocales = Object.entries(translations)
+        .filter(([, trans]) => trans?.title?.trim())
+        .map(([locale]) => locale);
+      const failedLocales = await saveTranslations(campaign.id, pendingLocales);
 
       // The policy needs a campaign to attach to, so it is saved once the campaign
       // exists. A failure here leaves the campaign on the standard wallet rather
@@ -713,9 +750,14 @@ export default function CreateCampaign() {
         }
       }
 
-      navigate(`/campaigns/${campaign.id}`, {
-        state: { created: true, coverUploadError: coverUploadError || undefined },
-      });
+      if (failedLocales.length) {
+        setCreatedCampaign({ id: campaign.id, coverUploadError });
+        setFailedTranslationLocales(failedLocales);
+        setLoading(false);
+        return;
+      }
+
+      goToCampaign(campaign.id, coverUploadError);
     } catch (err) {
       if (err.status === 401) {
         setError('Your session expired. Please log in again.');
@@ -731,6 +773,57 @@ export default function CreateCampaign() {
     return (
       <main className="container page-narrow" style={{ paddingTop: '3rem' }}>
         <p className="alert alert--info">Restoring your session…</p>
+      </main>
+    );
+  }
+
+  if (createdCampaign) {
+    return (
+      <main className="container page-narrow" style={{ paddingTop: '3rem' }}>
+        <div className="alert alert--warning" role="alert">
+          <p>
+            <strong>Your campaign was created</strong>, but some translations could not be saved.
+            Their text is kept below so you can retry just those languages.
+          </p>
+        </div>
+        {error && (
+          <p className="alert alert--error" style={{ marginTop: '1rem' }}>
+            {error}
+          </p>
+        )}
+        <ul style={{ margin: '1rem 0', paddingLeft: '1.25rem' }}>
+          {failedTranslationLocales.map((locale) => (
+            <li key={locale} style={{ marginBottom: '0.5rem' }}>
+              <strong>
+                {SUPPORTED_LOCALES.find((loc) => loc.code === locale)?.label || locale}
+              </strong>
+              : {translations[locale].title}
+              {translations[locale].description && (
+                <p style={{ fontSize: '0.85rem', color: 'var(--color-text-hint)' }}>
+                  {translations[locale].description}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={retryingTranslations}
+            onClick={retryFailedTranslations}
+          >
+            {retryingTranslations ? 'Retrying translations…' : 'Retry failed translations'}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={retryingTranslations}
+            onClick={() => goToCampaign(createdCampaign.id, createdCampaign.coverUploadError)}
+          >
+            Continue to campaign
+          </button>
+        </div>
       </main>
     );
   }
@@ -900,7 +993,20 @@ export default function CreateCampaign() {
         )}
         {step === 1 && (
           <>
-            {templates.length > 0 && (
+            {templatesStatus === 'error' && (
+              <div className="alert alert--error" role="alert" style={{ marginBottom: '1rem' }}>
+                <p>Campaign templates could not be loaded.</p>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ marginTop: '0.5rem' }}
+                  onClick={loadTemplates}
+                >
+                  Retry templates
+                </button>
+              </div>
+            )}
+            {templatesStatus === 'ready' && templates.length > 0 && (
               <div className="form-stack" style={{ marginBottom: '1rem' }}>
                 <label className="label-strong" htmlFor="cc-template">
                   Start with a template (Optional)

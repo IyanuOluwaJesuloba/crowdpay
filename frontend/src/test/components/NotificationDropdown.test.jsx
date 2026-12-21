@@ -38,9 +38,9 @@ describe('NotificationDropdown', () => {
     );
 
     await userEvent.click(screen.getByRole('button', { name: /New contribution/i }));
-    await waitFor(() => expect(api.markNotificationRead).toHaveBeenCalledWith('notif-1'));
     expect(onMarkRead).toHaveBeenCalledWith('notif-1');
     expect(onClose).toHaveBeenCalled();
+    await waitFor(() => expect(api.markNotificationRead).toHaveBeenCalledWith('notif-1'));
 
     await userEvent.click(screen.getByRole('button', { name: /Mark all as read/i }));
     expect(onMarkAllRead).toHaveBeenCalled();

@@ -10,11 +10,11 @@ export default function NotificationDropdown({
 }) {
   const navigate = useNavigate();
 
-  async function handleClick(notif) {
+  function handleClick(notif) {
     onClose();
     if (!notif.read_at) {
-      await api.markNotificationRead(notif.id).catch(() => {});
       onMarkRead(notif.id);
+      api.markNotificationRead(notif.id).catch(() => {});
     }
     if (notif.link) navigate(notif.link);
   }

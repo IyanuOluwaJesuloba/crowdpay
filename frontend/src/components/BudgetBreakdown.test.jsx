@@ -37,7 +37,7 @@ describe('BudgetBreakdown component', () => {
     expect(screen.getByText(/Total:\s*1000\s*\/\s*1000/)).toBeInTheDocument();
   });
 
-  it('handles empty budget array from API by initializing an empty budget line', async () => {
+  it('handles empty budget array from API by keeping the editor editable with empty state', async () => {
     api.getCampaignBudgets.mockResolvedValueOnce([]);
 
     render(<BudgetBreakdown campaignId="c-1" targetAmount={500} />);
@@ -46,12 +46,29 @@ describe('BudgetBreakdown component', () => {
       expect(screen.queryByText('Loading budgets...')).not.toBeInTheDocument();
     });
 
-    const categoryInput = screen.getByPlaceholderText('Category (e.g., Equipment)');
-    const amountInput = screen.getByPlaceholderText('Amount');
-
-    expect(categoryInput).toHaveValue('');
-    expect(amountInput).toHaveValue(null);
+    const addButton = screen.getByRole('button', { name: '+ Add Item' });
+    expect(addButton).toBeInTheDocument();
     expect(screen.getByText(/Total:\s*0\s*\/\s*500/)).toBeInTheDocument();
+  });
+
+  it('shows inline retry on failed read and succeeds on retry', async () => {
+    api.getCampaignBudgets
+      .mockRejectedValueOnce(new Error('Network error'))
+      .mockResolvedValueOnce([{ title: 'Operations', amount: '500', description: '' }]);
+
+    render(<BudgetBreakdown campaignId="c-1" targetAmount={500} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Network error')).toBeInTheDocument();
+    });
+
+    const retryBtn = screen.getByRole('button', { name: 'Retry' });
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Operations')).toBeInTheDocument();
+      expect(screen.getByText(/Total:\s*500\s*\/\s*500/)).toBeInTheDocument();
+    });
   });
 
   it('allows adding and removing budget items and updates total', async () => {

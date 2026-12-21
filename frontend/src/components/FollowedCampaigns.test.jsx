@@ -44,9 +44,7 @@ describe('FollowedCampaigns Component', () => {
     );
 
     await waitFor(() => {
-      expect(
-        screen.getByText(/You are not following any campaigns yet/i)
-      ).toBeInTheDocument();
+      expect(screen.getByText(/You are not following any campaigns yet/i)).toBeInTheDocument();
     });
     expect(screen.getByText(/Browse campaigns/i)).toBeInTheDocument();
   });
@@ -59,12 +57,35 @@ describe('FollowedCampaigns Component', () => {
       </MemoryRouter>
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Failed to load campaigns')).toBeInTheDocument();
-    });
-    expect(
-      screen.getByText(/You are not following any campaigns yet/i)
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load campaigns');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByText(/You are not following any campaigns yet/i)).not.toBeInTheDocument();
+  });
+
+  it('retries a failed load and recovers the list', async () => {
+    api.getFollowedCampaigns
+      .mockRejectedValueOnce(new Error('Failed to load campaigns'))
+      .mockResolvedValueOnce([
+        {
+          id: 'c1',
+          title: 'Clean water',
+          status: 'active',
+          raised_amount: '50',
+          target_amount: '100',
+          asset_type: 'USDC',
+        },
+      ]);
+    render(
+      <MemoryRouter>
+        <FollowedCampaigns />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('link', { name: 'Clean water' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(api.getFollowedCampaigns).toHaveBeenCalledTimes(2);
   });
 
   it('renders followed campaigns list', async () => {
@@ -126,9 +147,7 @@ describe('FollowedCampaigns Component', () => {
     await waitFor(() => {
       expect(screen.queryByText('Solar Power for Schools')).not.toBeInTheDocument();
     });
-    expect(
-      screen.getByText(/You are not following any campaigns yet/i)
-    ).toBeInTheDocument();
+    expect(screen.getByText(/You are not following any campaigns yet/i)).toBeInTheDocument();
   });
 
   it('handles unfollow API error and restores campaign item', async () => {
@@ -238,7 +257,9 @@ describe('FollowedCampaigns Component', () => {
     expect(screen.getByText('Library Rebuild')).toBeInTheDocument();
 
     const titles = screen.getAllByRole('link').map((link) => link.textContent);
-    expect(titles.indexOf('Solar Power for Schools')).toBeLessThan(titles.indexOf('Library Rebuild'));
+    expect(titles.indexOf('Solar Power for Schools')).toBeLessThan(
+      titles.indexOf('Library Rebuild')
+    );
   });
 
   it('handles preference toggle action and error', async () => {

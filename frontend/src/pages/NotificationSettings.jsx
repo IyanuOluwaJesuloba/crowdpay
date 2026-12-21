@@ -80,6 +80,7 @@ export default function NotificationSettings() {
   const [searchParams] = useSearchParams();
 
   const [loading, setLoading] = useState(true);
+  const [unsubscribeError, setUnsubscribeError] = useState('');
   const [prefs, setPrefs] = useState({
     campaign_updates: true,
     refunds: true,
@@ -124,9 +125,13 @@ export default function NotificationSettings() {
           loadPreferences(); // reload to show new state
         })
         .catch((err) => {
-          toast(err.response?.data?.error || err.message || 'Failed to unsubscribe', 'error');
+          const message = err.response?.data?.error || err.message || 'Failed to unsubscribe';
+          setUnsubscribeError(message);
+          toast(message, 'error');
+          loadPreferences();
         });
     } else {
+      setUnsubscribeError('');
       loadPreferences();
     }
   }, [loadPreferences, searchParams, toast]);
@@ -273,6 +278,13 @@ export default function NotificationSettings() {
       <p style={{ color: 'var(--color-text-hint)', fontSize: '0.9rem', marginBottom: '2rem' }}>
         Control how and when you receive notifications from CrowdPay.
       </p>
+
+      {unsubscribeError && (
+        <div className="alert alert--error" role="alert" style={{ marginBottom: '1.5rem' }}>
+          <p>{unsubscribeError}</p>
+          <Link to="/settings/notifications">Open notification preferences</Link>
+        </div>
+      )}
 
       <SectionCard title="Quick Settings" description="Quickly set your email preferences.">
         <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem' }}>

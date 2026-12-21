@@ -19,6 +19,7 @@ const toast = vi.hoisted(() => ({
 const apiMocks = vi.hoisted(() => ({
   getContributorIdentityProfile: vi.fn(),
   registerContributorIdentity: vi.fn(),
+  startKyc: vi.fn(),
 }));
 
 vi.mock('../../context/AuthContext', () => ({
@@ -140,6 +141,31 @@ describe('ContributorIdentityPage page', () => {
 
     expect(await screen.findByText('Identity service unavailable')).toBeInTheDocument();
     expect(screen.queryByText('Identity Attestations')).not.toBeInTheDocument();
+  });
+
+  it('keeps the profile visible and allows retrying when verification cannot launch', async () => {
+    apiMocks.getContributorIdentityProfile.mockResolvedValue(PROFILE);
+    apiMocks.startKyc
+      .mockRejectedValueOnce(new Error('Verification provider unavailable'))
+      .mockReturnValueOnce(new Promise(() => {}));
+
+    renderIdentityPage();
+
+    const retryButton = (await screen.findAllByRole('button', { name: 'Get Verified' }))[0];
+    fireEvent.click(retryButton);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Verification provider unavailable'
+    );
+    expect(screen.getByText(DID)).toBeInTheDocument();
+    expect(screen.getByText('Identity Attestations')).toBeInTheDocument();
+    expect(retryButton).toBeEnabled();
+
+    fireEvent.click(retryButton);
+
+    expect(apiMocks.startKyc).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText(DID)).toBeInTheDocument();
   });
 
   it('does not request a profile when there is no authenticated user', () => {

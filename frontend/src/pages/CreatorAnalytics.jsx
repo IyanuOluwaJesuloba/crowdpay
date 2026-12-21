@@ -71,9 +71,12 @@ export default function CreatorAnalytics() {
   const [campaigns, setCampaigns] = useState([]);
   const [benchmarks, setBenchmarks] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [sortField, setSortField] = useState('goal_pct');
   const [sortDir, setSortDir] = useState('desc');
+  const [campaignPage, setCampaignPage] = useState(1);
+  const [campaignTotal, setCampaignTotal] = useState(0);
 
   const isCreator = user?.role === 'creator' || user?.role === 'admin';
 
@@ -87,12 +90,32 @@ export default function CreatorAnalytics() {
     ])
       .then(([ov, campRes, bm]) => {
         setOverview(ov);
-        setCampaigns(Array.isArray(campRes) ? campRes : campRes?.data || []);
+        const initialCampaigns = Array.isArray(campRes) ? campRes : campRes?.data || [];
+        setCampaigns(initialCampaigns);
+        setCampaignPage(campRes?.pagination?.page || 1);
+        setCampaignTotal(campRes?.pagination?.total ?? initialCampaigns.length);
         setBenchmarks(bm);
       })
       .catch((err) => setError(err.message || 'Failed to load analytics'))
       .finally(() => setLoading(false));
   }, [user, isCreator]);
+
+  function loadMoreCampaigns() {
+    const nextPage = campaignPage + 1;
+    setLoadingMore(true);
+    api.getMyCampaigns({ page: nextPage, limit: 50 })
+      .then((campRes) => {
+        if (Array.isArray(campRes) || !campRes?.pagination) return;
+        setCampaigns((current) => {
+          const knownIds = new Set(current.map((campaign) => campaign.id));
+          return [...current, ...(campRes.data || []).filter((campaign) => !knownIds.has(campaign.id))];
+        });
+        setCampaignPage(campRes.pagination.page);
+        setCampaignTotal(campRes.pagination.total);
+      })
+      .catch((err) => setError(err.message || 'Failed to load more campaigns'))
+      .finally(() => setLoadingMore(false));
+  }
 
   if (!ready) return null;
   if (!user) return <Navigate to="/login" replace />;
@@ -299,7 +322,12 @@ export default function CreatorAnalytics() {
 
       {campaigns.length > 0 && !loading && (
         <div className="campaign-card" style={{ minHeight: 'auto', marginBottom: '1.25rem' }}>
-          <strong style={{ display: 'block', marginBottom: '0.6rem' }}>Campaign Performance</strong>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+            <strong>Campaign Performance</strong>
+            <span style={{ fontSize: '0.82rem', color: 'var(--color-text-hint)' }}>
+              Showing {campaigns.length} of {campaignTotal} campaigns
+            </span>
+          </div>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
               <thead>
@@ -352,6 +380,16 @@ export default function CreatorAnalytics() {
               </tbody>
             </table>
           </div>
+          {campaigns.length < campaignTotal && (
+            <button
+              type="button"
+              onClick={loadMoreCampaigns}
+              disabled={loadingMore}
+              style={{ marginTop: '0.75rem' }}
+            >
+              {loadingMore ? t('common.loading') : 'Load more campaigns'}
+            </button>
+          )}
         </div>
       )}
 
