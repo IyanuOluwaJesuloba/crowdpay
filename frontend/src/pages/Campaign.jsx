@@ -177,7 +177,9 @@ export default function Campaign() {
     startEditUpdate,
   } = useCampaignUpdates({ campaignId: id, user });
 
-  const { formatNaira } = useExchangeRate(campaign?.asset_type || 'USDC');
+  const { formatNaira, formatNairaForAsset } = useExchangeRate(
+    campaign?.asset_type || 'USDC'
+  );
   const nairaRaised = campaign ? formatNaira(campaign.raised_amount) : null;
   const nairaTarget = campaign ? formatNaira(campaign.target_amount) : null;
 
@@ -826,7 +828,11 @@ export default function Campaign() {
       )}
 
       {/* Rewards Tab: NFT proof of support and Reward Tiers */}
-      <CampaignRewardsTab nftRewards={nftRewards} tiers={tiers} formatNaira={formatNaira} />
+      <CampaignRewardsTab
+        nftRewards={nftRewards}
+        tiers={tiers}
+        formatNairaForAsset={formatNairaForAsset}
+      />
 
       {/* Campaign Funding Progress Card */}
       <div style={styles.card}>

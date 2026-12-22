@@ -1,6 +1,10 @@
 import React from 'react';
 
-export default function CampaignRewardsTab({ nftRewards = [], tiers = [], formatNaira }) {
+export default function CampaignRewardsTab({
+  nftRewards = [],
+  tiers = [],
+  formatNairaForAsset,
+}) {
   return (
     <div style={{ marginBottom: '1.5rem' }}>
       {nftRewards.length > 0 && (
@@ -56,12 +60,14 @@ export default function CampaignRewardsTab({ nftRewards = [], tiers = [], format
                   <strong style={{ fontSize: '1.05rem' }}>{tier.title}</strong>
                   <span style={styles.asset}>
                     {Number(tier.min_amount).toLocaleString()}+ {tier.asset_type}
-                    {formatNaira && formatNaira(tier.min_amount) && (
-                      <span style={styles.nairaTier} title="Approximate NGN value">
-                        {' '}
-                        (≈ ₦{formatNaira(tier.min_amount)} approx.)
-                      </span>
-                    )}
+                    {formatNairaForAsset &&
+                      formatNairaForAsset(tier.min_amount, tier.asset_type) && (
+                        <span style={styles.nairaTier} title="Approximate NGN value">
+                          {' '}
+                          (≈ ₦
+                          {formatNairaForAsset(tier.min_amount, tier.asset_type)} approx.)
+                        </span>
+                      )}
                   </span>
                 </div>
                 {tier.description && (

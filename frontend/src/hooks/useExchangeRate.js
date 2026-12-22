@@ -83,6 +83,12 @@ export function useExchangeRate(assetType = 'USDC') {
   }, []);
 
   const rate = getRateForAsset(rates, assetType);
+  const formatNairaForAsset = (amt, asset) => {
+    const code = (asset || 'USDC').toUpperCase();
+    const assetRate =
+      rates?.[code] || rates?.rates?.[code] || DEFAULT_NGN_RATES[code];
+    return assetRate ? formatNaira(amt, assetRate) : null;
+  };
 
   return {
     rate,
@@ -90,6 +96,7 @@ export function useExchangeRate(assetType = 'USDC') {
     approximate: true,
     loading,
     formatNaira: (amt) => formatNaira(amt, rate),
+    formatNairaForAsset,
     formatApproxNaira: (amt) => formatApproxNaira(amt, rate),
   };
 }
