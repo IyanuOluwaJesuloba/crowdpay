@@ -29,23 +29,34 @@ export default function MilestoneVotePanel({ milestones }) {
       };
     }
 
-    Promise.all(
-      votableMilestones.map((milestone) =>
+    votableMilestones.forEach((milestone) => {
         api
           .getMilestoneVotes(milestone.id)
-          .then((result) => [milestone.id, result])
-          .catch((err) => [milestone.id, { error: err.message || 'Could not load votes' }])
-      )
-    ).then((results) => {
+        .then((result) => {
       if (!active) return;
-      const nextVotes = {};
-      const nextErrors = {};
-      results.forEach(([milestoneId, result]) => {
-        if (result.error) nextErrors[milestoneId] = result.error;
-        else nextVotes[milestoneId] = result;
+          setVotesByMilestone((current) => {
+            // If we already have a user vote recorded locally from a submission,
+            // do not let an older background fetch overwrite it with a null user_vote.
+            const existing = current[milestone.id];
+            if (existing?.user_vote && !result?.user_vote) {
+              return {
+                ...current,
+                [milestone.id]: {
+                  ...result,
+                  user_vote: existing.user_vote,
+                },
+              };
+            }
+            return { ...current, [milestone.id]: result };
       });
-      setVotesByMilestone(nextVotes);
-      setErrorByMilestone(nextErrors);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setErrorByMilestone((current) => ({
+            ...current,
+            [milestone.id]: err.message || 'Could not load votes',
+          }));
+        });
     });
 
     return () => {
