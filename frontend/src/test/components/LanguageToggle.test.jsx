@@ -96,6 +96,48 @@ describe('LanguageToggle component', () => {
         })
       );
     });
+
+    it('keeps the source language available and avoids duplicate source choices', async () => {
+      apiMocks.getCampaignTranslations.mockResolvedValueOnce([
+        { locale: 'en', title: 'English API Title', description: 'English API Description' },
+        { locale: 'fr', title: 'Titre Français', description: 'Description Française' },
+      ]);
+      const onTranslationChange = vi.fn();
+
+      render(
+        <LanguageToggle
+          campaignId="c1"
+          defaultLanguage="en"
+          defaultTitle="English Source Title"
+          defaultDescription="English Source Description"
+          onTranslationChange={onTranslationChange}
+        />
+      );
+
+      const englishButton = await screen.findByRole('button', { name: /English/i });
+      expect(screen.getAllByRole('button', { name: /English/i })).toHaveLength(1);
+
+      fireEvent.click(screen.getByRole('button', { name: /Français/i }));
+      await waitFor(() => {
+        expect(onTranslationChange).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: 'Titre Français',
+            language: 'fr',
+          })
+        );
+      });
+
+      fireEvent.click(englishButton);
+      await waitFor(() => {
+        expect(onTranslationChange).toHaveBeenCalledWith(
+          expect.objectContaining({
+            title: 'English Source Title',
+            description: 'English Source Description',
+            language: 'en',
+          })
+        );
+      });
+    });
   });
 
   it('uses the campaign locale when the browser language has no translation', async () => {

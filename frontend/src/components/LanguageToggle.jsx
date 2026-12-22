@@ -24,6 +24,13 @@ const LANGUAGE_LABELS = {
   fi: 'Suomi',
 };
 
+function normalizeLanguage(value) {
+  return (value || '')
+    .replace(/_/g, '-')
+    .split('-')[0]
+    .toLowerCase();
+}
+
 export default function LanguageToggle({
   campaignId,
   defaultLanguage,
@@ -47,15 +54,13 @@ export default function LanguageToggle({
         const list = Array.isArray(res) ? res : res?.data || [];
         if (cancelled) return;
         setTranslations(list);
-        const available = new Set(list.map((t) => (t.locale || t.language)?.toLowerCase()));
-        const browserLang = (navigator.language || '')
-          .replace(/_/g, '-')
-          .split('-')[0]
-          .toLowerCase();
-        const preferredLang = (defaultLanguage || 'en')
-          .replace(/_/g, '-')
-          .split('-')[0]
-          .toLowerCase();
+        const available = new Set(
+          list.map((translation) =>
+            normalizeLanguage(translation.locale || translation.language)
+          )
+        );
+        const browserLang = normalizeLanguage(navigator.language);
+        const preferredLang = normalizeLanguage(defaultLanguage || 'en');
         setActiveLang(available.has(browserLang) ? browserLang : preferredLang);
       })
       .catch(() => {
@@ -69,7 +74,20 @@ export default function LanguageToggle({
     };
   }, [campaignId, defaultLanguage]);
 
-  const activeTranslation = translations.find((t) => (t.locale || t.language) === activeLang);
+  const sourceLang = normalizeLanguage(defaultLanguage || 'en');
+  const choices = [
+    sourceLang,
+    ...translations.map((translation) =>
+      normalizeLanguage(translation.locale || translation.language)
+    ),
+  ].filter((language, index, all) => language && all.indexOf(language) === index);
+  const activeTranslation =
+    activeLang === sourceLang
+      ? null
+      : translations.find(
+          (translation) =>
+            normalizeLanguage(translation.locale || translation.language) === activeLang
+        );
 
   const displayTitle = activeTranslation?.title || defaultTitle;
   const displayDescription = activeTranslation?.description || defaultDescription;
@@ -96,8 +114,7 @@ export default function LanguageToggle({
       ) : (
         <>
           <span className="text-xs text-gray-500 font-medium">🌐</span>
-          {translations.map((t) => {
-            const loc = t.locale || t.language;
+          {choices.map((loc) => {
             return (
               <button
                 type="button"
