@@ -20,6 +20,9 @@ test('getCampaignVelocity computes hourly/daily/weekly velocity from recent cont
   const now = Date.now();
   const recent = new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString(); // 2 days ago
   const { service, calls } = buildService(async text => {
+    if (text.includes('FROM contributions')) {
+      assert.match(text, /created_at >= NOW\(\) - INTERVAL '30 days'/);
+    }
     if (text.includes('FROM campaigns c WHERE c.id')) {
       return {
         rows: [

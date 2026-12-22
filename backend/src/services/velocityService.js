@@ -17,6 +17,7 @@ async function getCampaignVelocity(campaignId) {
   const { rows: txRows } = await db.query(
     `SELECT amount, created_at FROM contributions
      WHERE campaign_id = $1 AND status = 'confirmed'
+       AND created_at >= NOW() - INTERVAL '30 days'
      ORDER BY created_at ASC`,
     [campaignId]
   );
