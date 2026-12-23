@@ -2,10 +2,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ImpactReportEditor } from './ImpactReportEditor';
-import { api } from '../../services/api';
+import { apiClient } from '../../services/api';
 
 vi.mock('../../services/api', () => ({
-  api: { post: vi.fn(), put: vi.fn() },
+  apiClient: { post: vi.fn(), put: vi.fn() },
 }));
 
 vi.mock('../../context/ToastContext', () => ({
@@ -27,8 +27,8 @@ vi.mock('easymde/dist/easymde.min.css', () => ({}));
 describe('ImpactReportEditor report ID retention (#1491)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    api.post.mockResolvedValue({ id: 'report-1' });
-    api.put.mockResolvedValue({ id: 'report-1' });
+    apiClient.post.mockResolvedValue({ data: { id: 'report-1' } });
+    apiClient.put.mockResolvedValue({ data: { success: true } });
   });
 
   it('updates the same report on later saves, before and after a parent refresh', async () => {
@@ -41,12 +41,12 @@ describe('ImpactReportEditor report ID retention (#1491)', () => {
     await user.type(screen.getByLabelText('Report Content'), 'We did it');
     await user.click(screen.getByRole('button', { name: 'Save Draft' }));
 
-    expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledWith(
+    expect(apiClient.post).toHaveBeenCalledTimes(1);
+    expect(apiClient.post).toHaveBeenCalledWith(
       '/campaigns/camp-1/impact-report',
       expect.objectContaining({ title: 'Impact', content: 'We did it' })
     );
-    expect(api.put).not.toHaveBeenCalled();
+    expect(apiClient.put).not.toHaveBeenCalled();
 
     // Rerender before the parent refetches: existingReport is still null, but
     // the stored ID must make this save an update, not a second create.
@@ -56,9 +56,9 @@ describe('ImpactReportEditor report ID retention (#1491)', () => {
     await user.type(screen.getByLabelText('Report Title'), ' updated');
     await user.click(screen.getByRole('button', { name: 'Save Draft' }));
 
-    expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.put).toHaveBeenCalledTimes(1);
-    expect(api.put).toHaveBeenCalledWith(
+    expect(apiClient.post).toHaveBeenCalledTimes(1);
+    expect(apiClient.put).toHaveBeenCalledTimes(1);
+    expect(apiClient.put).toHaveBeenCalledWith(
       '/campaigns/camp-1/impact-report',
       expect.objectContaining({ title: 'Impact updated' })
     );
@@ -73,7 +73,7 @@ describe('ImpactReportEditor report ID retention (#1491)', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Save Draft' }));
 
-    expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.put).toHaveBeenCalledTimes(2);
+    expect(apiClient.post).toHaveBeenCalledTimes(1);
+    expect(apiClient.put).toHaveBeenCalledTimes(2);
   });
 });
