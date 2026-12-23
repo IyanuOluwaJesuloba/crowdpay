@@ -1847,7 +1847,9 @@ export default function CreateCampaign() {
                       </button>
                     </div>
                     <div className="form-stack">
-                      <label className="label-strong" htmlFor={`cc-milestone-${index}-title`}>{t('createCampaign.milestoneTitle')}</label>
+                      <label className="label-strong" htmlFor={`cc-milestone-${index}-title`}>
+                        {t('createCampaign.milestoneTitle')}
+                      </label>
                       <input
                         id={`cc-milestone-${index}-title`}
                         value={milestone.title}
@@ -1868,7 +1870,9 @@ export default function CreateCampaign() {
                       />
                     </div>
                     <div className="form-stack" style={{ marginTop: '0.75rem' }}>
-                      <label className="label-strong" htmlFor={`cc-milestone-${index}-pct`}>{t('createCampaign.milestoneRelease')}</label>
+                      <label className="label-strong" htmlFor={`cc-milestone-${index}-pct`}>
+                        {t('createCampaign.milestoneRelease')}
+                      </label>
                       <input
                         id={`cc-milestone-${index}-pct`}
                         type="number"
@@ -1956,7 +1960,9 @@ export default function CreateCampaign() {
                       </button>
                     </div>
                     <div className="form-stack">
-                      <label className="label-strong" htmlFor={`cc-tier-${index}-title`}>{t('createCampaign.tierTitle')}</label>
+                      <label className="label-strong" htmlFor={`cc-tier-${index}-title`}>
+                        {t('createCampaign.tierTitle')}
+                      </label>
                       <input
                         id={`cc-tier-${index}-title`}
                         value={tier.title}
