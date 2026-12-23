@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../context/AuthContext';
@@ -89,6 +89,11 @@ export default function NotificationSettings() {
     marketing: false,
     category_digest: true,
   });
+  const prefsRef = useRef(prefs);
+  const confirmedPrefsRef = useRef(prefs);
+  const pendingPreferenceUpdates = useRef(0);
+  const preferenceRevision = useRef(0);
+  const preferenceUpdateQueue = useRef(Promise.resolve());
   // Per-campaign overrides (#961). `campaignOverrides` only ever holds rows for
   // campaigns the caller actually muted something for.
   const [campaignOverrides, setCampaignOverrides] = useState([]);
@@ -98,10 +103,20 @@ export default function NotificationSettings() {
   const [resetting, setResetting] = useState(false);
 
   const loadPreferences = useCallback(async () => {
+    const revisionAtRequest = preferenceRevision.current;
+    const hadPendingUpdates = pendingPreferenceUpdates.current > 0;
     try {
       const data = await api.getNotificationPreferences();
-      if (data) {
-        setPrefs((prev) => ({ ...prev, ...data }));
+      if (
+        data &&
+        !hadPendingUpdates &&
+        pendingPreferenceUpdates.current === 0 &&
+        preferenceRevision.current === revisionAtRequest
+      ) {
+        const nextPrefs = { ...prefsRef.current, ...data };
+        prefsRef.current = nextPrefs;
+        confirmedPrefsRef.current = nextPrefs;
+        setPrefs(nextPrefs);
       }
     } catch (err) {
       toast(err.message || 'Failed to load notification settings', 'error');
@@ -136,15 +151,31 @@ export default function NotificationSettings() {
     }
   }, [loadPreferences, searchParams, toast]);
 
-  const handleToggle = async (key, enabled) => {
-    const newPrefs = { ...prefs, [key]: enabled };
+  const savePreferences = (newPrefs, successMessage) => {
+    prefsRef.current = newPrefs;
     setPrefs(newPrefs);
-    try {
-      await api.updateNotificationPreference(newPrefs);
-    } catch (err) {
-      toast(err.message || 'Failed to save preference', 'error');
-      setPrefs(prefs); // revert
-    }
+    const revision = ++preferenceRevision.current;
+    pendingPreferenceUpdates.current += 1;
+
+    preferenceUpdateQueue.current = preferenceUpdateQueue.current.then(async () => {
+      try {
+        await api.updateNotificationPreference(newPrefs);
+        confirmedPrefsRef.current = newPrefs;
+        if (successMessage) toast(successMessage, 'success');
+      } catch (err) {
+        toast(err.message || 'Failed to save preference', 'error');
+        if (preferenceRevision.current === revision) {
+          prefsRef.current = confirmedPrefsRef.current;
+          setPrefs(confirmedPrefsRef.current);
+        }
+      } finally {
+        pendingPreferenceUpdates.current -= 1;
+      }
+    });
+  };
+
+  const handleToggle = (key, enabled) => {
+    savePreferences({ ...prefsRef.current, [key]: enabled });
   };
 
   // Per-campaign overrides are a separate resource from the account-level
@@ -213,14 +244,7 @@ export default function NotificationSettings() {
       };
     }
 
-    setPrefs(newPrefs);
-    try {
-      await api.updateNotificationPreference(newPrefs);
-      toast('Preferences updated', 'success');
-    } catch (err) {
-      toast(err.message || 'Failed to save preference', 'error');
-      loadPreferences();
-    }
+    savePreferences(newPrefs, 'Preferences updated');
   };
 
   if (!ready) {
