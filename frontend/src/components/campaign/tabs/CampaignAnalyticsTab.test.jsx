@@ -13,7 +13,7 @@ function renderTab(dailyTotals) {
   return render(
     <CampaignAnalyticsTab
       campaign={campaign}
-      analytics={{ dailyTotals, assetBreakdown: [] }}
+      overview={{ status: 'success', data: { dailyTotals, assetBreakdown: [] } }}
       analyticsTab="overview"
       setAnalyticsTab={() => {}}
     />
