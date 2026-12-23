@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import CreateCampaign from '../../pages/CreateCampaign';
 import { renderWithProviders } from '../renderWithProviders';
 
@@ -33,9 +33,48 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock('../../services/api', () => ({ api: apiMocks }));
 
+function deferredFileReaders() {
+  const pending = [];
+  class FakeFileReader {
+    constructor() {
+      this.result = '';
+      this.onload = null;
+    }
+
+    readAsDataURL(file) {
+      this.file = file;
+      pending.push(this);
+    }
+
+    complete(value) {
+      this.result = value;
+      this.onload?.();
+    }
+  }
+  vi.stubGlobal('FileReader', FakeFileReader);
+  return pending;
+}
+
+async function openCoverStep() {
+  renderWithProviders(<CreateCampaign />);
+  fireEvent.change(await screen.findByLabelText(/Campaign title/i), {
+    target: { value: 'Cover campaign' },
+  });
+  fireEvent.change(screen.getByLabelText(/Fundraising goal/i), {
+    target: { value: '100' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: /Continue to details/i }));
+  return screen.findByLabelText(/Cover image/i);
+}
+
 describe('CreateCampaign page', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   afterEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllGlobals();
     window.history.replaceState({}, '');
   });
 
@@ -107,5 +146,59 @@ describe('CreateCampaign page', () => {
         })
       );
     });
+  });
+
+  it('shows the latest cover preview when an earlier file read finishes last', async () => {
+    const pending = deferredFileReaders();
+    const input = await openCoverStep();
+    const first = new File(['one'], 'first.png', { type: 'image/png' });
+    const second = new File(['two'], 'second.png', { type: 'image/png' });
+
+    fireEvent.change(input, { target: { files: [first] } });
+    fireEvent.change(input, { target: { files: [second] } });
+    act(() => {
+      pending[1].complete('data:second');
+      pending[0].complete('data:first');
+    });
+
+    expect(screen.getByAltText('Cover preview')).toHaveAttribute('src', 'data:second');
+  });
+
+  it('drops the cover preview when the selection is cleared before a read finishes', async () => {
+    const pending = deferredFileReaders();
+    const input = await openCoverStep();
+    const file = new File(['one'], 'first.png', { type: 'image/png' });
+
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.change(input, { target: { files: [] } });
+    act(() => {
+      pending[0].complete('data:stale');
+    });
+
+    expect(screen.queryByAltText('Cover preview')).not.toBeInTheDocument();
+  });
+
+  it('ignores a cover read that finishes after the page unmounts', async () => {
+    const pending = deferredFileReaders();
+    const view = renderWithProviders(<CreateCampaign />);
+    fireEvent.change(await screen.findByLabelText(/Campaign title/i), {
+      target: { value: 'Cover campaign' },
+    });
+    fireEvent.change(screen.getByLabelText(/Fundraising goal/i), {
+      target: { value: '100' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Continue to details/i }));
+    const input = await screen.findByLabelText(/Cover image/i);
+    fireEvent.change(input, {
+      target: { files: [new File(['one'], 'first.png', { type: 'image/png' })] },
+    });
+
+    view.unmount();
+
+    expect(() => {
+      act(() => {
+        pending[0].complete('data:gone');
+      });
+    }).not.toThrow();
   });
 });

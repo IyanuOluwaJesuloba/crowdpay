@@ -51,4 +51,23 @@ describe('MilestoneProgressBar', () => {
     const { container: none } = render(<MilestoneProgressBar milestones={[]} summary={null} />);
     expect(none).toBeEmptyDOMElement();
   });
+
+  it('derives the released count from mixed milestone statuses when summary is missing', () => {
+    render(<MilestoneProgressBar milestones={MILESTONES} summary={null} />);
+
+    expect(screen.getByText('1 of 4 released')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '1 of 4 milestones released' })).toBeInTheDocument();
+  });
+
+  it('keeps an explicit summary released count of zero', () => {
+    render(
+      <MilestoneProgressBar
+        milestones={MILESTONES}
+        summary={{ ...SUMMARY, released: 0 }}
+      />
+    );
+
+    expect(screen.getByText('0 of 4 released')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '0 of 4 milestones released' })).toBeInTheDocument();
+  });
 });

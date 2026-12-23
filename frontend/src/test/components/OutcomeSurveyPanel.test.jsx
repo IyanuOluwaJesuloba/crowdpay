@@ -41,7 +41,7 @@ const payload = (overrides = {}) => ({
 
 describe('OutcomeSurveyPanel (#960)', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   it('shows a loading state while the survey is fetched', () => {
@@ -193,6 +193,53 @@ describe('OutcomeSurveyPanel (#960)', () => {
       await screen.findByText('Only people who contributed to this campaign can respond.')
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Submit my response' })).not.toBeInTheDocument();
+  });
+
+  it('updates the public response count after a successful submission', async () => {
+    api.getOutcomeSurvey
+      .mockResolvedValueOnce(payload())
+      .mockResolvedValueOnce(payload({ response_count: 8 }));
+    api.submitOutcomeSurveyResponse.mockResolvedValue({ id: 'resp-1', response_count: 8 });
+
+    renderWithProviders(<OutcomeSurveyPanel campaignId="campaign-1" />);
+    await screen.findByText(SURVEY.title);
+    expect(screen.getByText('7 response(s) so far')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('radio', { name: '5' }));
+    await userEvent.selectOptions(screen.getByLabelText('Would you back this again?'), 'Yes');
+    await userEvent.click(screen.getByRole('button', { name: 'Submit my response' }));
+
+    expect(await screen.findByText('Thanks — your response has been recorded.')).toBeInTheDocument();
+    expect(screen.getByText('8 response(s) so far')).toBeInTheDocument();
+  });
+
+  it('keeps the completion state when refreshing the response count fails', async () => {
+    api.getOutcomeSurvey.mockResolvedValueOnce(payload()).mockRejectedValueOnce(new Error('offline'));
+    api.submitOutcomeSurveyResponse.mockResolvedValue({ id: 'resp-1' });
+
+    renderWithProviders(<OutcomeSurveyPanel campaignId="campaign-1" />);
+    await screen.findByText(SURVEY.title);
+
+    await userEvent.click(screen.getByRole('radio', { name: '5' }));
+    await userEvent.selectOptions(screen.getByLabelText('Would you back this again?'), 'Yes');
+    await userEvent.click(screen.getByRole('button', { name: 'Submit my response' }));
+
+    expect(await screen.findByText('Thanks — your response has been recorded.')).toBeInTheDocument();
+  });
+
+  it('does not change the response count when submission fails', async () => {
+    api.getOutcomeSurvey.mockResolvedValue(payload());
+    api.submitOutcomeSurveyResponse.mockRejectedValue(new Error('Answer every required question'));
+
+    renderWithProviders(<OutcomeSurveyPanel campaignId="campaign-1" />);
+    await screen.findByText(SURVEY.title);
+
+    await userEvent.click(screen.getByRole('radio', { name: '5' }));
+    await userEvent.selectOptions(screen.getByLabelText('Would you back this again?'), 'Yes');
+    await userEvent.click(screen.getByRole('button', { name: 'Submit my response' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('required');
+    expect(screen.getByText('7 response(s) so far')).toBeInTheDocument();
   });
 
   it('caps free-text answers at the documented length', async () => {

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { api } from '../services/api';
 
 export default function ApiKeysPanel() {
+  const { t } = useTranslation();
   const [keys, setKeys] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -19,7 +21,7 @@ export default function ApiKeysPanel() {
       const rows = await api.listApiKeys();
       setKeys(rows);
     } catch (err) {
-      setError(err.message || 'Could not load API keys');
+      setError(err.message || t('apiKeys.errors.load', 'Could not load API keys'));
     } finally {
       setLoading(false);
     }
@@ -41,7 +43,7 @@ export default function ApiKeysPanel() {
       setName('');
       await loadKeys();
     } catch (err) {
-      setError(err.message || 'Could not create API key');
+      setError(err.message || t('apiKeys.errors.create', 'Could not create API key'));
     } finally {
       setCreating(false);
     }
@@ -57,7 +59,7 @@ export default function ApiKeysPanel() {
       await api.deleteApiKey(id);
       await loadKeys();
     } catch (err) {
-      setError(err.message || 'Could not revoke API key');
+      setError(err.message || t('apiKeys.errors.revoke', 'Could not revoke API key'));
     }
   }
 
@@ -70,7 +72,7 @@ export default function ApiKeysPanel() {
       setRotationKey(res.api_key);
       await loadKeys();
     } catch (err) {
-      setRotationError(err.message || 'Could not rotate key');
+      setRotationError(err.message || t('apiKeys.errors.rotate', 'Could not rotate key'));
     } finally {
       setRotatingId(null);
     }
@@ -119,19 +121,19 @@ export default function ApiKeysPanel() {
           setName('');
         }}
       >
-        Create key
+        {t('apiKeys.createKey', 'Create key')}
       </button>
 
       <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
           <thead>
             <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--color-border-light)' }}>
-              <th style={{ padding: '0.4rem' }}>Name</th>
-              <th>Prefix</th>
-              <th>Expires</th>
-              <th>Status</th>
-              <th>Created</th>
-              <th>Last used</th>
+              <th style={{ padding: '0.4rem' }}>{t('apiKeys.table.name', 'Name')}</th>
+              <th>{t('apiKeys.table.prefix', 'Prefix')}</th>
+              <th>{t('apiKeys.table.expires', 'Expires')}</th>
+              <th>{t('apiKeys.table.status', 'Status')}</th>
+              <th>{t('apiKeys.table.created', 'Created')}</th>
+              <th>{t('apiKeys.table.lastUsed', 'Last used')}</th>
               <th />
             </tr>
           </thead>

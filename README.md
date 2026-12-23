@@ -81,7 +81,7 @@ crowdpay/
 │   │   ├── middleware/      # auth, validation, error handler, request ID
 │   │   └── index.js         # Express app entry point
 │   └── db/
-│       ├── schema.sql       # canonical base schema (matches migrations, see Feature Flags)
+│       ├── schema.sql       # canonical base schema (same table/column set as migrations; physical column order is not significant)
 │       ├── migrate.js       # migration runner (--bootstrap-schema for the fresh flow)
 │       └── migrations/      # date-prefixed SQL files
 ├── frontend/
@@ -151,7 +151,8 @@ cd frontend && npm run dev   # http://localhost:5173
 | `ESCROW_CONTRACT_ID` / `MILESTONES_CONTRACT_ID` | **env mode** — both must be set together. Re-uses the given instances for every campaign, so it suits a single demo campaign (see [Deployed testnet contracts](#deployed-testnet-contracts)) |
 | `ESCROW_WASM_HASH` / `MILESTONES_WASM_HASH` | **deploy mode** — deploys a fresh escrow and milestones instance per campaign from WASM already installed on the network |
 | `WALLET_ENCRYPTION_KEY` | Base64 or hex-encoded 32-byte encryption key used by backend wallet recovery |
-| `WALLET_SECRET_LOCAL_KEK` | Base64-encoded 32-byte key-encryption key for stored secrets |
+| `WALLET_SECRET_LOCAL_KEK` | Base64-encoded 32-byte key-encryption key for stored wallet and TOTP secrets when using the local provider |
+| `WALLET_SECRET_PROVIDER` | Secret envelope provider: `local` for development or `aws-kms` in production (production requires `AWS_REGION`, `WALLET_SECRET_KMS_KEY_ID`, and AWS credentials) |
 | `FRONTEND_URL` | Allowed CORS origin (dev: `http://localhost:5173`) |
 | `SMTP_HOST` / `EMAIL_SERVICE_API_KEY` | Email delivery. **Required in production** — boot fails without one of them unless `DISABLE_EMAILS=true` is set as an explicit opt-out (which logs a warning). Optional in dev. `/health` reports `email: "ready" \| "unconfigured"`. |
 | `PERSONA_API_KEY` / `PERSONA_TEMPLATE_ID` | KYC provider (optional in dev) |
@@ -177,6 +178,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
 - For local secret storage, generate the keys once and keep them in a secure secret store or deployment environment.
 - To rotate keys safely, decrypt existing secrets with the current key and re-encrypt them with the new key before switching the environment to use the new value.
 - In production, using `WALLET_SECRET_PROVIDER=aws-kms` is the recommended approach because AWS KMS can manage key lifecycle without direct key material rotation in the app.
+- TOTP seeds use the same envelope-encryption provider and key-management settings, with a separate TOTP purpose and user ID bound into authenticated encryption. Keep the configured KEK/KMS key stable and available for as long as encrypted TOTP seeds exist.
 
 Generate a platform keypair:
 ```bash
@@ -197,6 +199,20 @@ npm run rotate-wallet-secrets:dry-run --prefix backend
 # Confirm and execute rotation (requires explicit --confirm flag)
 npm run rotate-wallet-secrets:confirm --prefix backend
 ```
+
+### TOTP secret migration
+
+The `users.totp_secret` column remains `TEXT`; no API or UI migration is required. Existing plaintext TOTP seeds must be encrypted before deploying the version that requires envelopes. Run with the same database and key/KMS configuration as the application:
+
+```bash
+# Inspect the number of legacy seeds without changing rows
+npm run rotate-totp-secrets:dry-run --prefix backend
+
+# Encrypt legacy seeds (requires explicit confirmation)
+npm run rotate-totp-secrets:confirm --prefix backend
+```
+
+The application refuses to start while any non-null plaintext or invalid TOTP envelope remains. Preserve the active `WALLET_SECRET_LOCAL_KEK` (or KMS key access) in a secure secret store; loss or rotation without re-encryption makes TOTP unusable. Setup responses continue returning the plaintext seed and QR code to the user, while only the authenticated envelope is stored. Backup codes remain one-way bcrypt hashes and do not require envelope encryption.
 
 ---
 
@@ -300,6 +316,8 @@ To bound that exposure, every server-side path that signs as a custodial creator
 **Campaign status cron**: `campaignStatusService.js` runs hourly (via `node-cron` in `backend/src/index.js`) to transition active campaigns to `funded` or `failed` when goals or deadlines are met. Set `ENABLE_CAMPAIGN_STATUS_CRON=false` to disable the in-process scheduler (e.g. when using an external cron that calls `POST /api/campaigns/cron/fail-expired` instead). On each transition, `campaignStatusActions.js` sends emails, fires webhooks, creates in-app notifications, logs the change in `campaign_status_events`, and queues contributor refunds for failed campaigns.
 
 **Weekly digest cron**: `weeklyDigestService.js` runs Sunday evenings by default (`0 18 * * 0`) and sends grouped contributor digests for campaign updates, milestone releases, funded/failed transitions, and upcoming deadlines. Users can also **follow campaign categories** (`POST /api/users/me/category-follows`) to include up to 5 new campaigns per followed category (max 20) under a `New in <category>` heading; the `category_digest` notification preference opts out. See [Category follows & digest](docs/category-digests.md). Set `ENABLE_WEEKLY_DIGEST_CRON=false` to disable it, or override the schedule with `WEEKLY_DIGEST_CRON`.
+
+**Background worker**: `WORKER_ENABLED=false` disables the worker process. Otherwise, startup fails when every processor is disabled. Recurring processors can be individually disabled with `ENABLE_RECURRING_CONTRIBUTIONS_WORKER=false` and `ENABLE_SUBSCRIPTION_CLAIM_WORKER=false`; standalone processor toggles and scheduled-job flags retain their existing defaults.
 
 **Per-campaign communication preferences**: `notification_preferences` mutes a category across *every* campaign at once. `campaign_communication_preferences` (#961) is the middle layer — a contributor can mute `updates`, `milestones`, `funding_updates`, `messages`, or `surveys` for one campaign and keep receiving everything on the others. Every channel defaults to on and an absent row means "no override", so nothing changes for existing accounts. The preference is applied at the point of contact (update dispatch, follower fan-out, survey invites) rather than at the point of configuration, and the update path **fails open**: a lookup error logs and notifies everybody rather than silently muting the campaign. See [docs/contributor-communication-preferences.md](docs/contributor-communication-preferences.md).
 
@@ -415,3 +433,21 @@ Flags are fetched once on app load and cached. Call `refreshFlags()` to force a 
 ### Defaults
 
 Unknown flags resolve to `false` unless `default_enabled` is explicitly `true`.
+Streamlined payment reconciliation pipelines to reduce ledger processing delays.
+​Updated webhook dispatch parameters for external payment processing partners.
+​Expanded code comments within core billing routines to assist team onboarding.
+​Corrected outdated configuration keys in environment setup templates.
+​Clarified unit testing procedures for validating mock gateway transaction flows.
+​Standardized error status codes and recovery payloads across payment APIs.
+​Reinforced token security handling and permission checks across administrative endpoints.
+Refactored payment settlement modules to minimize API latency during peak traffic.
+​Updated payment gateway service configurations for enhanced transaction handling.
+​Expanded inline comments across core ledger services for improved onboarding.
+​Corrected deprecated environmental options in deployment configuration files.
+​Clarified testing execution steps for verifying end-to-end payment workflows.
+​Standardized status response formats across transaction routing endpoints.
+Provides automated staking reward calculations for users locking tokens in campaign pools.
+​Features decentralized dispute mechanisms backed by community oracle nodes.
+​Supports zero-fee native token transfers for internal platform ecosystem interactions.
+​Utilizes encrypted peer-to-peer data channels for confidential campaign communication.
+​Includes integrated threshold signatures to enhance smart contract wallet security

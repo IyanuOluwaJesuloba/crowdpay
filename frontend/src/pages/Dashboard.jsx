@@ -289,6 +289,10 @@ export default function Dashboard() {
   const [isCampaignsPageLoading, setIsCampaignsPageLoading] = useState(false);
   const [loadingContributions, setLoadingContributions] = useState(false);
   const [error, setError] = useState('');
+  const [overviewError, setOverviewError] = useState(null);
+  const [campaignsError, setCampaignsError] = useState(null);
+  const [overviewRetryCount, setOverviewRetryCount] = useState(0);
+  const [campaignsRetryCount, setCampaignsRetryCount] = useState(0);
   const [balance, setBalance] = useState(null);
   const [balanceLoading, setBalanceLoading] = useState(true);
   const [showDepositModal, setShowDepositModal] = useState(false);
@@ -323,6 +327,7 @@ export default function Dashboard() {
     setLoadingCampaigns(true);
     setLoadingContributions(true);
     setError('');
+    setOverviewError(null);
 
     api
       .getMyBalance()
@@ -341,7 +346,7 @@ export default function Dashboard() {
             .then(setDashAnalytics)
             .catch(() => {});
         })
-        .catch((err) => setError(err.message || 'Could not load dashboard'))
+        .catch((err) => setOverviewError({ message: err.message || '' }))
         .finally(() => {
           setLoadingCampaigns(false);
           setLoadingContributions(false);
@@ -350,11 +355,12 @@ export default function Dashboard() {
       setLoadingCampaigns(false);
       setLoadingContributions(false);
     }
-  }, [isCreator, user, updateUser]);
+  }, [isCreator, user, updateUser, overviewRetryCount]);
 
   useEffect(() => {
     if (!user || !isCreator) return;
     setIsCampaignsPageLoading(true);
+    setCampaignsError(null);
     api
       .getMyCampaigns({ page: campaignsPage, limit: 20 })
       .then((res) => {
@@ -368,12 +374,12 @@ export default function Dashboard() {
           setCampaignsTotal(res.length || 0);
         }
       })
-      .catch((err) => setError(err.message || 'Could not load campaigns'))
+      .catch((err) => setCampaignsError({ message: err.message || '' }))
       .finally(() => {
         setLoadingCampaigns(false);
         setIsCampaignsPageLoading(false);
       });
-  }, [isCreator, user, campaignsPage]);
+  }, [isCreator, user, campaignsPage, campaignsRetryCount]);
 
   const loadCampaignAnalytics = useCallback((id) => {
     setSelectedCampaignId(id);
@@ -514,6 +520,21 @@ export default function Dashboard() {
     }
   }
 
+  function handleTabKeyDown(e, currentId) {
+    const ids = visibleTabs.map((tab) => tab.id);
+    const index = ids.indexOf(currentId);
+    let nextIndex = null;
+    if (e.key === 'ArrowRight') nextIndex = (index + 1) % ids.length;
+    else if (e.key === 'ArrowLeft') nextIndex = (index - 1 + ids.length) % ids.length;
+    else if (e.key === 'Home') nextIndex = 0;
+    else if (e.key === 'End') nextIndex = ids.length - 1;
+    if (nextIndex === null) return;
+    e.preventDefault();
+    const nextId = ids[nextIndex];
+    setTab(nextId);
+    document.getElementById(`tab-${nextId}`)?.focus();
+  }
+
   if (!ready) {
     return (
       <main className="container" style={{ paddingTop: '2rem', paddingBottom: '3rem' }}>
@@ -580,6 +601,7 @@ export default function Dashboard() {
       <div
         role="tablist"
         aria-label={t('dashboard.sectionsLabel')}
+        aria-orientation="horizontal"
         style={{
           display: 'flex',
           gap: '0.5rem',
@@ -593,8 +615,12 @@ export default function Dashboard() {
             key={tab.id}
             type="button"
             role="tab"
+            id={`tab-${tab.id}`}
             aria-selected={activeTab === tab.id}
+            aria-controls={`tabpanel-${tab.id}`}
+            tabIndex={activeTab === tab.id ? 0 : -1}
             onClick={() => setTab(tab.id)}
+            onKeyDown={(e) => handleTabKeyDown(e, tab.id)}
             style={{
               padding: '0.5rem 1rem',
               borderRadius: '8px',
@@ -611,10 +637,49 @@ export default function Dashboard() {
         ))}
       </div>
 
-      {error && <p className="alert alert--error">{error}</p>}
+      {overviewError && (
+        <div className="alert alert--error" role="alert" aria-live="assertive">
+          <p>
+            {t('dashboard.overviewLoadError', {
+              error: overviewError.message || t('dashboard.overviewLoadFallback'),
+            })}
+          </p>
+          <button type="button" onClick={() => setOverviewRetryCount((count) => count + 1)}>
+            {t('dashboard.retryOverview')}
+          </button>
+        </div>
+      )}
+      {campaignsError && (
+        <div className="alert alert--error" role="alert" aria-live="assertive">
+          <p>
+            {t('dashboard.campaignsLoadError', {
+              error: campaignsError.message || t('dashboard.campaignsLoadFallback'),
+            })}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoadingCampaigns(true);
+              setCampaignsRetryCount((count) => count + 1);
+            }}
+          >
+            {t('dashboard.retryCampaigns')}
+          </button>
+        </div>
+      )}
+      {error && (
+        <p className="alert alert--error" role="alert" aria-live="assertive">
+          {error}
+        </p>
+      )}
 
       {activeTab === 'campaigns' && (
-        <section role="tabpanel" aria-labelledby="tab-campaigns">
+        <section
+          role="tabpanel"
+          id="tabpanel-campaigns"
+          aria-labelledby="tab-campaigns"
+          tabIndex={0}
+        >
           {loading ? (
             <p style={{ color: 'var(--color-text-hint)' }}>{t('dashboard.loadingCampaigns')}</p>
           ) : !isCreator ? (
@@ -909,25 +974,45 @@ export default function Dashboard() {
       )}
 
       {activeTab === 'contributions' && (
-        <section role="tabpanel" aria-labelledby="tab-contributions">
+        <section
+          role="tabpanel"
+          id="tabpanel-contributions"
+          aria-labelledby="tab-contributions"
+          tabIndex={0}
+        >
           <ContributorDashboard />
         </section>
       )}
 
       {activeTab === 'subscriptions' && (
-        <section role="tabpanel" aria-labelledby="tab-subscriptions">
+        <section
+          role="tabpanel"
+          id="tabpanel-subscriptions"
+          aria-labelledby="tab-subscriptions"
+          tabIndex={0}
+        >
           <SubscriptionsPanel />
         </section>
       )}
 
       {activeTab === 'following' && (
-        <section role="tabpanel" aria-labelledby="tab-following">
+        <section
+          role="tabpanel"
+          id="tabpanel-following"
+          aria-labelledby="tab-following"
+          tabIndex={0}
+        >
           <FollowedCampaigns />
         </section>
       )}
 
       {activeTab === 'analytics' && isCreator && (
-        <section role="tabpanel" aria-labelledby="tab-analytics">
+        <section
+          role="tabpanel"
+          id="tabpanel-analytics"
+          aria-labelledby="tab-analytics"
+          tabIndex={0}
+        >
           <div style={{ marginBottom: '1rem' }}>
             <Link
               to="/dashboard/analytics"
@@ -1413,7 +1498,12 @@ export default function Dashboard() {
       )}
 
       {activeTab === 'referrals' && isCreator && (
-        <section role="tabpanel" aria-labelledby="tab-referrals">
+        <section
+          role="tabpanel"
+          id="tabpanel-referrals"
+          aria-labelledby="tab-referrals"
+          tabIndex={0}
+        >
           {referralLoading ? (
             <p style={{ color: 'var(--color-text-hint)' }}>{t('dashboard.loadingReferrals')}</p>
           ) : campaigns.length === 0 ? (
@@ -1529,7 +1619,11 @@ export default function Dashboard() {
         </section>
       )}
 
-      {activeTab === 'api-keys' && <ApiKeysPanel />}
+      {activeTab === 'api-keys' && (
+        <section role="tabpanel" id="tabpanel-api-keys" aria-labelledby="tab-api-keys" tabIndex={0}>
+          <ApiKeysPanel />
+        </section>
+      )}
 
       {showDepositModal && (
         <DepositModal
@@ -1561,6 +1655,7 @@ export default function Dashboard() {
         >
           {thankYouSent}
           <button
+            type="button"
             onClick={() => setThankYouSent('')}
             style={{
               background: 'none',

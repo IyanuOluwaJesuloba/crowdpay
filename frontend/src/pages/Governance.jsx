@@ -37,10 +37,22 @@ async function completeGovernanceAction(prepareResponse, submitSignedUrl) {
   );
 }
 
+function formatProposalDate(value, locale) {
+  if (value === null || value === undefined || value === '') {
+    return '—';
+  }
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return '—';
+  }
+  return new Intl.DateTimeFormat(locale).format(parsed);
+}
+
 export default function Governance() {
   const { user } = useAuth();
-  const { showToast } = useToast();
-  const { t } = useTranslation();
+  const showToast = useToast();
+  const { t, i18n } = useTranslation();
+  const activeLocale = i18n.resolvedLanguage || i18n.language || 'en';
   const [feeInfo, setFeeInfo] = useState(null);
   const [proposals, setProposals] = useState([]);
   const [activeProposal, setActiveProposal] = useState(null);
@@ -326,6 +338,7 @@ export default function Governance() {
               {user && activeProposal.status === 'active' && (
                 <div className="flex space-x-4 pt-4 border-t">
                   <button
+                    type="button"
                     onClick={() => handleVote(true)}
                     disabled={voting}
                     className="flex-1 bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -333,6 +346,7 @@ export default function Governance() {
                     {voting ? 'Voting...' : 'Vote For'}
                   </button>
                   <button
+                    type="button"
                     onClick={() => handleVote(false)}
                     disabled={voting}
                     className="flex-1 bg-red-600 text-white py-2 px-4 rounded-lg hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -345,6 +359,7 @@ export default function Governance() {
               {activeProposal.status === 'active' &&
                 getTimeRemaining(activeProposal.deadline) === 'Voting ended' && (
                   <button
+                    type="button"
                     onClick={handleExecuteProposal}
                     className="w-full bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700"
                   >
@@ -360,6 +375,7 @@ export default function Governance() {
           <div className="mb-6">
             {!showCreateForm ? (
               <button
+                type="button"
                 onClick={() => setShowCreateForm(true)}
                 className="w-full bg-blue-600 text-white py-3 px-4 rounded-lg hover:bg-blue-700 font-semibold"
               >
@@ -370,10 +386,14 @@ export default function Governance() {
                 <h2 className="text-xl font-semibold text-gray-900 mb-4">Create Proposal</h2>
                 <form onSubmit={handleCreateProposal} className="space-y-4">
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                    <label
+                      htmlFor="proposal-fee-bps"
+                      className="block text-sm font-medium text-gray-700 mb-1"
+                    >
                       Proposed Platform Fee (basis points)
                     </label>
                     <input
+                      id="proposal-fee-bps"
                       type="number"
                       min="0"
                       max="1000"
@@ -391,10 +411,14 @@ export default function Governance() {
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                    <label
+                      htmlFor="proposal-creator-share-bps"
+                      className="block text-sm font-medium text-gray-700 mb-1"
+                    >
                       Proposed Creator Share (basis points)
                     </label>
                     <input
+                      id="proposal-creator-share-bps"
                       type="number"
                       min="0"
                       max="10000"
@@ -410,10 +434,14 @@ export default function Governance() {
                   </div>
 
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                    <label
+                      htmlFor="proposal-rationale"
+                      className="block text-sm font-medium text-gray-700 mb-1"
+                    >
                       Rationale
                     </label>
                     <textarea
+                      id="proposal-rationale"
                       required
                       minLength="10"
                       maxLength="1000"
@@ -503,7 +531,7 @@ export default function Governance() {
                         </span>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {new Date(proposal.created_at).toLocaleDateString()}
+                        {formatProposalDate(proposal.created_at, activeLocale)}
                       </td>
                     </tr>
                   ))}

@@ -30,14 +30,22 @@ async function fetchLiveRates() {
       const usdcNgn = parseFloat(body?.['usd-coin']?.ngn);
       const xlmNgn = parseFloat(body?.stellar?.ngn);
       if (Number.isFinite(usdcNgn) && usdcNgn > 0) {
+        const hasXlm = Number.isFinite(xlmNgn) && xlmNgn > 0;
         return {
           rates: {
             USDC: usdcNgn,
             USD: usdcNgn,
-            XLM:
-              Number.isFinite(xlmNgn) && xlmNgn > 0
-                ? xlmNgn
-                : Math.round(usdcNgn * 0.1 * 100) / 100,
+            XLM: hasXlm ? xlmNgn : Math.round(usdcNgn * 0.1 * 100) / 100,
+          },
+          sources: {
+            USDC: 'coingecko',
+            USD: 'coingecko',
+            XLM: hasXlm ? 'coingecko' : 'fallback',
+          },
+          estimated: {
+            USDC: false,
+            USD: false,
+            XLM: !hasXlm,
           },
           source: 'coingecko',
         };
@@ -60,12 +68,23 @@ async function fetchLiveRates() {
       const ngnRate = parseFloat(body?.rates?.NGN);
       if (Number.isFinite(ngnRate) && ngnRate > 0) {
         const xlmUsd = parseFloat(body?.rates?.XLM);
-        const xlmRate = Number.isFinite(xlmUsd) && xlmUsd > 0 ? ngnRate / xlmUsd : ngnRate * 0.1;
+        const hasXlm = Number.isFinite(xlmUsd) && xlmUsd > 0;
+        const xlmRate = hasXlm ? ngnRate / xlmUsd : ngnRate * 0.1;
         return {
           rates: {
             USDC: ngnRate,
             USD: ngnRate,
             XLM: Math.round(xlmRate * 100) / 100,
+          },
+          sources: {
+            USDC: 'open.er-api.com',
+            USD: 'open.er-api.com',
+            XLM: hasXlm ? 'open.er-api.com' : 'fallback',
+          },
+          estimated: {
+            USDC: false,
+            USD: false,
+            XLM: !hasXlm,
           },
           source: 'open.er-api.com',
         };
@@ -77,6 +96,16 @@ async function fetchLiveRates() {
 
   return {
     rates: { ...DEFAULT_FALLBACK_RATES },
+    sources: {
+      USDC: 'fallback',
+      USD: 'fallback',
+      XLM: 'fallback',
+    },
+    estimated: {
+      USDC: true,
+      USD: true,
+      XLM: true,
+    },
     source: 'fallback',
   };
 }
@@ -102,11 +131,13 @@ async function getExchangeRates(target = 'NGN') {
   // Use wrap to avoid thundering herd
   return cache.wrap(cacheKey, async () => {
     try {
-      const { rates, source } = await fetchLiveRates();
+      const { rates, sources, estimated, source } = await fetchLiveRates();
       return {
         base: 'USD',
         target: normTarget,
         rates,
+        sources,
+        estimated,
         approximate: true,
         source,
         timestamp: Date.now(),
@@ -117,6 +148,16 @@ async function getExchangeRates(target = 'NGN') {
         base: 'USD',
         target: normTarget,
         rates: { ...DEFAULT_FALLBACK_RATES },
+        sources: {
+          USDC: 'fallback',
+          USD: 'fallback',
+          XLM: 'fallback',
+        },
+        estimated: {
+          USDC: true,
+          USD: true,
+          XLM: true,
+        },
         approximate: true,
         source: 'fallback',
         timestamp: Date.now(),

@@ -120,19 +120,48 @@ describe('NotificationSettings — per-campaign overrides (#961)', () => {
     expect(screen.getByText('Solar grid')).toBeInTheDocument();
   });
 
-  it('degrades to the empty state when the override listing fails to load', async () => {
-    api.getMyCommunicationPreferences.mockRejectedValue(new Error('boom'));
+  it('shows a retry after load failure and restores overrides when it succeeds', async () => {
+    api.getMyCommunicationPreferences
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({
+        campaigns: [{ campaign_id: 'campaign-1', title: 'Solar grid', milestones: false }],
+      });
 
     renderWithProviders(<NotificationSettings />);
 
     // The account-level switches must still render even though the new
     // section's own request failed.
     expect(await screen.findByText('Campaign updates')).toBeInTheDocument();
-    await waitFor(() =>
-      expect(
-        screen.getByText(/You have not muted anything on an individual campaign yet/)
-      ).toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not load your communication preferences.'
     );
+    expect(
+      screen.queryByText(/You have not muted anything on an individual campaign yet/)
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByText('Solar grid')).toBeInTheDocument();
+    expect(api.getMyCommunicationPreferences).toHaveBeenCalledTimes(2);
+    expect(api.getNotificationPreferences).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows unsubscribe failure and loads preferences with a link back to settings', async () => {
+    api.unsubscribeEmail.mockRejectedValue(new Error('Unsubscribe link expired'));
+    api.getMyCommunicationPreferences.mockResolvedValue({ campaigns: [] });
+
+    renderWithProviders(<NotificationSettings />, {
+      route: '/settings/notifications?email=alice%40example.com&category=marketing&sig=invalid',
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unsubscribe link expired');
+    expect(await screen.findByRole('heading', { name: 'Email Notifications' })).toBeInTheDocument();
+    expect(api.getNotificationPreferences).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByRole('link', { name: 'Open notification preferences' }));
+
+    await waitFor(() => expect(api.getNotificationPreferences).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('heading', { name: 'Email Notifications' })).toBeInTheDocument();
   });
 
   it('renders the per-campaign section heading', async () => {

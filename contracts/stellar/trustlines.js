@@ -14,8 +14,9 @@
  */
 
 try {
-  // Optional: the example CLIs also read plain environment variables.
-  require("dotenv").config({ path: "../../backend/.env" });
+  require("dotenv").config({
+    path: require("path").join(__dirname, "../../backend/.env"),
+  });
 } catch {
   // dotenv is not installed for every checkout; the process env still works.
 }
@@ -25,27 +26,16 @@ const {
   TransactionBuilder,
   Operation,
   Asset,
-  Networks,
   BASE_FEE,
-  Horizon,
 } = require("./sdk").loadStellarSdk();
+const {
+  getHorizonServer,
+  getNetworkPassphrase,
+  resolveOptions,
+} = require("./horizon");
 
 // Authoritative value lives in backend/src/config/constants.js TX_TIMEOUT_CONTRIBUTION_S
 const TX_TIMEOUT_CONTRIBUTION_S = 30;
-
-const networkPassphrase = Networks.TESTNET;
-
-let horizonServer = null;
-
-/** Lazily create the Horizon client so importing this module never hits the network. */
-function getServer() {
-  if (!horizonServer) {
-    horizonServer = new Horizon.Server(
-      process.env.STELLAR_HORIZON_URL || "https://horizon-testnet.stellar.org",
-    );
-  }
-  return horizonServer;
-}
 
 /** Returns the balance entry for `assetCode`, or undefined when there is no trustline. */
 function findTrustline(balances, assetCode) {
@@ -58,15 +48,17 @@ async function addTrustline(
   accountSecret,
   assetCode,
   issuerPublicKey,
-  server = getServer(),
+  options = {},
 ) {
+  const config = resolveOptions(options);
+  const server = getHorizonServer(config);
   const keypair = Keypair.fromSecret(accountSecret);
   const account = await server.loadAccount(keypair.publicKey());
   const asset = new Asset(assetCode, issuerPublicKey);
 
   const tx = new TransactionBuilder(account, {
     fee: BASE_FEE,
-    networkPassphrase,
+    networkPassphrase: getNetworkPassphrase(config),
   })
     .addOperation(Operation.changeTrust({ asset }))
     .setTimeout(TX_TIMEOUT_CONTRIBUTION_S)
@@ -80,7 +72,9 @@ async function addTrustline(
 }
 
 /** Report whether the account holds a trustline for `assetCode`. */
-async function checkTrustline(publicKey, assetCode, server = getServer()) {
+async function checkTrustline(publicKey, assetCode, options = {}) {
+  const config = resolveOptions(options);
+  const server = getHorizonServer(config);
   const account = await server.loadAccount(publicKey);
   const trusted = findTrustline(account.balances, assetCode);
   if (trusted) {
@@ -91,12 +85,13 @@ async function checkTrustline(publicKey, assetCode, server = getServer()) {
   return false;
 }
 
-module.exports = {
-  TX_TIMEOUT_CONTRIBUTION_S,
-  findTrustline,
-  addTrustline,
-  checkTrustline,
-};
+function createClient(options = {}) {
+  return {
+    addTrustline: (...args) => addTrustline(...args, options),
+    checkTrustline: (...args) => checkTrustline(...args, options),
+    getServer: (overrides) => getHorizonServer({ ...options, ...overrides }),
+  };
+}
 
 if (require.main === module) {
   const [, , flag, ...args] = process.argv;
@@ -110,6 +105,17 @@ if (require.main === module) {
     console.log(
       "  node trustlines.js --add <accountSecret> <assetCode> <issuerPublicKey>",
     );
-    console.log("  node trustlines.js --check <accountPublicKey> <assetCode>");
+    console.log(
+      "  node trustlines.js --check <accountPublicKey> <assetCode>",
+    );
   }
 }
+
+module.exports = {
+  TX_TIMEOUT_CONTRIBUTION_S,
+  findTrustline,
+  addTrustline,
+  checkTrustline,
+  createClient,
+  getServer: getHorizonServer,
+};

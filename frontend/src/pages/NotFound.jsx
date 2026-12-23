@@ -1,8 +1,10 @@
 import React from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
 
 export default function NotFound() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
 
   const handleGoBack = () => {
     navigate(-1);
@@ -14,33 +16,31 @@ export default function NotFound() {
       style={{ paddingTop: '4rem', paddingBottom: '4rem', textAlign: 'center' }}
     >
       <div style={styles.code}>404</div>
-      <h1 style={styles.heading}>Page not found</h1>
-      <p style={styles.sub}>
-        The page you&apos;re looking for doesn&apos;t exist or has been moved.
-      </p>
+      <h1 style={styles.heading}>{t('notFound.heading')}</h1>
+      <p style={styles.sub}>{t('notFound.description')}</p>
       <div style={styles.suggestions}>
-        <p style={styles.suggestionsTitle}>You might be looking for:</p>
+        <p style={styles.suggestionsTitle}>{t('notFound.suggestionsTitle')}</p>
         <div style={styles.suggestionsList}>
           <Link to="/" style={styles.suggestionLink}>
-            Home
+            {t('notFound.home')}
           </Link>
           <span style={styles.separator}>•</span>
           <Link to="/campaigns/new" style={styles.suggestionLink}>
-            Create a campaign
+            {t('notFound.createCampaign')}
           </Link>
           <span style={styles.separator}>•</span>
           <Link to="/dashboard" style={styles.suggestionLink}>
-            Dashboard
+            {t('notFound.dashboard')}
           </Link>
         </div>
       </div>
       <div style={styles.actions}>
         <button type="button" className="btn-primary" onClick={handleGoBack}>
-          ← Go back
+          {t('notFound.goBack')}
         </button>
         <Link to="/">
           <button type="button" className="btn-secondary">
-            Back to home
+            {t('notFound.backHome')}
           </button>
         </Link>
       </div>

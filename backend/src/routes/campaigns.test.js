@@ -28,6 +28,7 @@ function buildApp({
   getRecommendedCampaignsImpl,
   reportImpl,
   signedTokenValid,
+  uploadCampaignCoverImageImpl,
 }) {
   const queryCalls = [];
   const wrappedQueryImpl = async (text, params) => {
@@ -100,7 +101,7 @@ function buildApp({
       },
     },
     '../services/storage': {
-      uploadCampaignCoverImage: async () => '/images/cover.jpg',
+      uploadCampaignCoverImage: uploadCampaignCoverImageImpl || (async () => '/images/cover.jpg'),
     },
     '../services/kycProvider': {
       isKycRequiredForCampaigns: () => process.env.KYC_REQUIRED_FOR_CAMPAIGNS !== 'false',
@@ -119,10 +120,10 @@ function buildApp({
     '../middleware/validation': {
       createCampaignValidation: [],
       createCampaignUpdateValidation: [],
-      updateCampaignValidation: [],
+      updateCampaignValidation: require('../middleware/validation').updateCampaignValidation,
       getCampaignsValidation: [],
-      validateRequest: (_req, _res, next) => next(),
-      createValidateRequest: () => (_req, _res, next) => next(),
+      validateRequest: require('../middleware/validation').validateRequest,
+      createValidateRequest: require('../middleware/validation').createValidateRequest,
     },
     '../services/analyticsService': {
       getCampaignAnalytics: async () => ({ overview: {}, chart: [] }),
@@ -754,7 +755,7 @@ function buildListingApp(queries) {
   return buildApp({
     queryImpl: async (text, params) => {
       queries.push({ text, params });
-      if (text.includes('COUNT(*)')) return { rows: [{ total: 1 }] };
+      if (text.includes('COUNT(*)::int AS total FROM')) return { rows: [{ total: 1 }] };
       return { rows: [{ id: 'camp-1', title: 'Solar panels', status: 'active' }] };
     },
   });
@@ -792,7 +793,7 @@ test('GET /api/campaigns never serialises fraud/duplicate internals or the walle
   const app = buildApp({
     queryImpl: async (text, params) => {
       queries.push({ text, params });
-      if (text.includes('COUNT(*)')) return { rows: [{ total: 1 }] };
+      if (text.includes('COUNT(*)::int AS total FROM')) return { rows: [{ total: 1 }] };
       return {
         rows: [
           { id: 'camp-1', title: 'Solar panels', status: 'active', ...internalCampaignFields() },
@@ -814,7 +815,7 @@ test('GET /api/campaigns never serialises fraud/duplicate internals or the walle
     );
   }
 
-  const listQuery = queries.find(query => query.text.includes('FROM campaigns c'));
+  const listQuery = queries.find(query => query.text.includes('SELECT c.id'));
   assert.ok(listQuery, 'the listing query should have been issued');
   assert.doesNotMatch(listQuery.text, /SELECT\s+c\.\*/);
   assert.match(listQuery.text, /SELECT\s+c\.id,/);
@@ -1291,7 +1292,7 @@ test('PATCH /api/campaigns/:id accepts valid fields and returns 422 for validati
     authUser: { userId: 'creator-1', role: 'creator' },
     queryImpl: async (text, params) => {
       queries.push({ text, params });
-      if (text.includes('SELECT * FROM campaigns WHERE id = $1')) {
+      if (text.includes('FROM campaigns WHERE id = $1')) {
         return {
           rows: [
             {
@@ -1317,7 +1318,20 @@ test('PATCH /api/campaigns/:id accepts valid fields and returns 422 for validati
         return { rows: [{ total_budget: '0' }] };
       }
       if (text.includes('UPDATE campaigns') && text.includes('SET') && text.includes('WHERE id')) {
-        return { rows: [] };
+        return {
+          rows: [
+            {
+              id: 'campaign-1',
+              title: 'Updated Title',
+              description: 'Updated description',
+              target_amount: '200',
+              deadline: '2027-01-15T23:59:59Z',
+              country: 'CA',
+              creator_id: 'creator-1',
+              status: 'active',
+            },
+          ],
+        };
       }
       if (text.includes('BEGIN') || text.includes('COMMIT')) {
         return { rows: [] };
@@ -1361,7 +1375,7 @@ test('PATCH /api/campaigns/:id accepts max_per_user, min_contribution, max_contr
     authUser: { userId: 'creator-1', role: 'creator' },
     queryImpl: async (text, params) => {
       queries.push({ text, params });
-      if (text.includes('SELECT * FROM campaigns WHERE id = $1')) {
+      if (text.includes('FROM campaigns WHERE id = $1')) {
         return {
           rows: [
             {
@@ -1442,7 +1456,7 @@ test('PATCH /api/campaigns/:id rejects invalid fields with 422', async () => {
     authUser: { userId: 'creator-1', role: 'creator' },
     queryImpl: async (text, params) => {
       queries.push({ text, params });
-      if (text.includes('SELECT * FROM campaigns WHERE id = $1')) {
+      if (text.includes('FROM campaigns WHERE id = $1')) {
         return {
           rows: [
             {
@@ -1488,7 +1502,7 @@ test('PATCH /api/campaigns/:id returns 422 for deadline in the past', async () =
     authUser: { userId: 'creator-1', role: 'creator' },
     queryImpl: async (text, params) => {
       queries.push({ text, params });
-      if (text.includes('SELECT * FROM campaigns WHERE id = $1')) {
+      if (text.includes('FROM campaigns WHERE id = $1')) {
         return {
           rows: [
             {
@@ -1534,7 +1548,7 @@ test('PATCH /api/campaigns/:id validates max_per_user > min_contribution', async
     authUser: { userId: 'creator-1', role: 'creator' },
     queryImpl: async (text, params) => {
       queries.push({ text, params });
-      if (text.includes('SELECT * FROM campaigns WHERE id = $1')) {
+      if (text.includes('FROM campaigns WHERE id = $1')) {
         return {
           rows: [
             {
@@ -1581,7 +1595,7 @@ test('PATCH /api/campaigns/:id full object round-trip works', async () => {
     authUser: { userId: 'creator-1', role: 'creator' },
     queryImpl: async (text, params) => {
       queries.push({ text, params });
-      if (text.includes('SELECT * FROM campaigns WHERE id = $1')) {
+      if (text.includes('FROM campaigns WHERE id = $1')) {
         return {
           rows: [
             {
@@ -1667,4 +1681,132 @@ test('PATCH /api/campaigns/:id full object round-trip works', async () => {
   assert.equal(response.body.min_contribution, '20');
   assert.equal(response.body.max_contribution, '2000');
   assert.equal(response.body.max_per_user, '1000');
+});
+
+test('POST /api/campaigns/:id/cover-image returns 413 when file exceeds limits via multer LIMIT_FILE_SIZE', async () => {
+  const app = buildApp({
+    queryImpl: async (text, params) => {
+      if (text.includes('SELECT creator_id FROM campaigns')) {
+        return { rows: [{ creator_id: 'platform-1' }] };
+      }
+      return { rows: [] };
+    },
+  });
+
+  // 6MB buffer exceeds the 5MB MAX_UPLOAD_SIZE
+  const oversizedBuffer = Buffer.alloc(6 * 1024 * 1024, 'a');
+
+  const response = await request(app)
+    .post('/api/campaigns/campaign-1/cover-image')
+    .set('Authorization', 'Bearer token')
+    .attach('cover_image', oversizedBuffer, {
+      filename: 'large-cover.jpg',
+      contentType: 'image/jpeg',
+    });
+
+  assert.equal(response.status, 413);
+  assert.equal(response.body.error.code, 'LIMIT_FILE_SIZE');
+  assert.equal(response.body.error.message, 'File exceeds maximum allowed size of 5MB');
+  assert.equal(response.body.error.fields.cover_image, 'File exceeds maximum allowed size of 5MB');
+});
+
+test('POST /api/campaigns/:id/cover-image returns 413 when storage service rejects oversized file', async () => {
+  const app = buildApp({
+    queryImpl: async (text, params) => {
+      if (text.includes('SELECT creator_id FROM campaigns')) {
+        return { rows: [{ creator_id: 'platform-1' }] };
+      }
+      return { rows: [] };
+    },
+    uploadCampaignCoverImageImpl: async () => {
+      const err = new Error('File exceeds maximum allowed size');
+      err.status = 413;
+      throw err;
+    },
+  });
+
+  const validBuffer = Buffer.from('fake-image-bytes');
+
+  const response = await request(app)
+    .post('/api/campaigns/campaign-1/cover-image')
+    .set('Authorization', 'Bearer token')
+    .attach('cover_image', validBuffer, {
+      filename: 'cover.jpg',
+      contentType: 'image/jpeg',
+    });
+
+  assert.equal(response.status, 413);
+  assert.equal(response.body.error.code, 'LIMIT_FILE_SIZE');
+  assert.equal(response.body.error.message, 'File exceeds maximum allowed size of 5MB');
+  assert.equal(response.body.error.fields.cover_image, 'File exceeds maximum allowed size of 5MB');
+});
+
+test('POST /api/campaigns/:id/cover-image returns 415 when storage service rejects unsupported media type', async () => {
+  const app = buildApp({
+    queryImpl: async (text, params) => {
+      if (text.includes('SELECT creator_id FROM campaigns')) {
+        return { rows: [{ creator_id: 'platform-1' }] };
+      }
+      return { rows: [] };
+    },
+    uploadCampaignCoverImageImpl: async () => {
+      const err = new Error('Unsupported Media Type');
+      err.status = 415;
+      throw err;
+    },
+  });
+
+  const validBuffer = Buffer.from('fake-image-bytes');
+
+  const response = await request(app)
+    .post('/api/campaigns/campaign-1/cover-image')
+    .set('Authorization', 'Bearer token')
+    .attach('cover_image', validBuffer, {
+      filename: 'cover.jpg',
+      contentType: 'image/jpeg',
+    });
+
+  assert.equal(response.status, 415);
+  assert.equal(response.body.error.code, 'UNSUPPORTED_MEDIA_TYPE');
+});
+
+test('POST /api/campaigns/:id/cover-image succeeds with valid image and strips internal fields', async () => {
+  const app = buildApp({
+    queryImpl: async (text, params) => {
+      if (text.includes('SELECT creator_id FROM campaigns')) {
+        return { rows: [{ creator_id: 'platform-1' }] };
+      }
+      if (text.includes('UPDATE campaigns SET cover_image_url = $1 WHERE id = $2')) {
+        return {
+          rows: [
+            {
+              id: 'campaign-1',
+              title: 'My Campaign',
+              cover_image_url: params[0],
+              fraud_score: 99,
+              fraud_signals: ['test'],
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+    uploadCampaignCoverImageImpl: async () => 'https://cdn.example.com/cover.jpg',
+  });
+
+  const validBuffer = Buffer.from('fake-image-bytes');
+
+  const response = await request(app)
+    .post('/api/campaigns/campaign-1/cover-image')
+    .set('Authorization', 'Bearer token')
+    .attach('cover_image', validBuffer, {
+      filename: 'cover.jpg',
+      contentType: 'image/jpeg',
+    });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.id, 'campaign-1');
+  assert.equal(response.body.cover_image_url, 'https://cdn.example.com/cover.jpg');
+  assert.equal(response.body.fraud_score, undefined);
+  assert.equal(response.body.fraud_signals, undefined);
 });

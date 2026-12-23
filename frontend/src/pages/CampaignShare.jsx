@@ -26,6 +26,11 @@ export default function CampaignShare() {
 
   useEffect(() => {
     if (!id) return;
+    setCampaign(null);
+    setProgram(null);
+    setLink(null);
+    setError('');
+    setClaiming(false);
     api
       .getCampaign(id)
       .then(setCampaign)
@@ -39,16 +44,24 @@ export default function CampaignShare() {
   const claimLink = useCallback(async () => {
     setClaiming(true);
     setError('');
+    const currentId = id;
     try {
-      setLink(await api.createReferralLink(id));
+      const result = await api.createReferralLink(currentId);
+      if (id === currentId) {
+        setLink(result);
+      }
     } catch (err) {
+      if (id === currentId) {
       setError(
         err.message === 'REFERRER_LIMIT_REACHED'
           ? 'This campaign has reached its referrer limit.'
           : err.message || 'Could not create your referral link'
       );
+      }
     } finally {
+      if (id === currentId) {
       setClaiming(false);
+      }
     }
   }, [id]);
 

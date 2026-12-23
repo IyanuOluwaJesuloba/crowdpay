@@ -150,7 +150,7 @@
     "placeholder": "Écrivez votre message de remerciement...",
     "send": "Envoyer le remerciement",
     "sendError": "Impossible d'envoyer le message de remerciement",
-    "charactersLeft": "Caractères restants : {{count}}",
+    "charactersLeft": "caractères restants",
     "sent": "Remerciement envoyé avec succès !"
   },
   "home": {
@@ -351,6 +351,11 @@
   },
   "campaign": {
     "backHome": "Retour à l'accueil",
+    "cloneCampaign": "Dupliquer la campagne",
+    "cloning": "Duplication…",
+    "cloneFailed": "Impossible de dupliquer cette campagne.",
+    "cloneFailedFallback": "Échec de la récupération des données de duplication de la campagne.",
+    "retryClone": "Réessayer la duplication",
     "createdBanner": "La campagne est en ligne.",
     "createdBannerBody": "Partagez le lien - les contributeurs peuvent financer en XLM ou en USDC lorsque des chemins de conversion sont disponibles.",
     "coverUploadFailed": "Échec du téléversement de l'image de couverture :",
@@ -559,6 +564,12 @@
     "loadingCampaigns": "Chargement de vos campagnes...",
     "noCreatedCampaigns": "Vous n'avez créé aucune campagne.",
     "noCreatedCampaignsHint": "Lancez une campagne ou consultez l'historique de vos soutiens dans Mes contributions.",
+    "overviewLoadFallback": "Veuillez réessayer.",
+    "campaignsLoadFallback": "Veuillez réessayer.",
+    "overviewLoadError": "Impossible de charger le tableau de bord : {{error}}",
+    "campaignsLoadError": "Impossible de charger vos campagnes : {{error}}",
+    "retryOverview": "Réessayer le chargement du tableau de bord",
+    "retryCampaigns": "Réessayer les campagnes",
     "loadingReferrals": "Chargement des données de parrainage...",
     "noReferralActivity": "Aucune activité de parrainage pour le moment.",
     "noReferralCampaigns": "Aucune campagne pour le moment.",
@@ -629,6 +640,8 @@
     "adding": "Ajout…",
     "noneAvailable": "Aucune de vos autres campagnes n'est disponible à l'ajout.",
     "loadingYours": "Chargement de vos campagnes…",
+    "candidatesLoadError": "Impossible de charger vos campagnes.",
+    "retry": "Réessayer",
     "addError": "Impossible d'ajouter le membre.",
     "removeError": "Impossible de retirer le membre."
   },
@@ -652,7 +665,14 @@
     "success": "Password reset successfully! Redirecting to login...",
     "invalidLink": "Invalid link",
     "invalidLinkDescription": "This password reset link is invalid or missing a token.",
-    "requestNewLink": "Request a new link"
+    "requestNewLink": "Request a new link",
+    "errors": {
+      "mismatch": "Les mots de passe ne correspondent pas",
+      "minLength": "Le mot de passe doit contenir au moins 8 caractères",
+      "lowercase": "Le mot de passe doit contenir une lettre minuscule",
+      "uppercase": "Le mot de passe doit contenir une lettre majuscule",
+      "number": "Le mot de passe doit contenir un chiffre"
+    }
   },
   "opsCenter": {
     "apiKeyPlaceholder": "Enter key (e.g. ops_secret_dev_key)"
@@ -722,7 +742,19 @@
     "submitPool": "Submit Pool",
     "cancelPool": "Cancel Pool"
   },
+  "notFound": {
+    "heading": "Page introuvable",
+    "description": "La page que vous recherchez n'existe pas ou a été déplacée.",
+    "suggestionsTitle": "Vous cherchez peut-être :",
+    "home": "Accueil",
+    "createCampaign": "Créer une campagne",
+    "dashboard": "Tableau de bord",
+    "goBack": "← Retour",
+    "backHome": "Retour à l'accueil"
+  },
   "readingList": {
+    "searchLabel": "Rechercher dans les campagnes enregistrées",
+    "statusLabel": "Statut de la campagne",
     "title": "Reading List",
     "campaign": "campaign",
     "campaigns": "campaigns",
@@ -732,8 +764,11 @@
     "statusInProgress": "In Progress",
     "statusCompleted": "Completed",
     "empty": "Your reading list is empty.",
-    "noMatches": "No campaigns match your search.",
+    "noMatches": "Aucune campagne enregistrée ne correspond à vos filtres.",
+    "matchCount": "Affichage de {{count}} sur {{total}} campagnes enregistrées",
     "browseCampaigns": "Browse campaigns to save them",
+    "loadError": "Impossible de charger la liste de lecture.",
+    "retry": "Réessayer",
     "raised": "raised",
     "removeFromList": "Remove from reading list",
     "view": "View →"
@@ -769,6 +804,7 @@
     "subtitle": "Configurez-le une seule fois pour cette campagne. Ce que vous désactivez ici ne l'est que pour elle : vos autres campagnes continuent de vous notifier.",
     "loading": "Chargement de vos préférences…",
     "loadError": "Impossible de charger vos préférences de communication.",
+    "retry": "Réessayer",
     "saveError": "Impossible d'enregistrer cette préférence.",
     "reset": "Réinitialiser",
     "resetting": "Réinitialisation…",
@@ -844,5 +880,42 @@
       "open": "Publié",
       "closed": "Fermé"
     }
+  },
+  "taxReceipts": {
+    "title": "Reçus fiscaux",
+    "description": "Téléchargez vos reçus de contribution pour vos dossiers.",
+    "downloadAll": "Télécharger tous les PDF",
+    "downloadOne": "Télécharger le PDF",
+    "preparing": "Préparation...",
+    "loading": "Chargement des reçus...",
+    "empty": "Aucun reçu de contribution n'est encore disponible.",
+    "browseCampaigns": "Parcourir les campagnes",
+    "viewTransaction": "Voir la transaction",
+    "loadError": "Impossible de charger les reçus fiscaux",
+    "downloadAllError": "Impossible de télécharger les reçus",
+    "downloadOneError": "Impossible de télécharger le reçu",
+    "status": {
+      "active": "Active",
+      "funded": "Financée",
+      "in_progress": "En cours",
+      "completed": "Terminée",
+      "closed": "Fermée",
+      "withdrawn": "Retirée",
+      "failed": "Échouée",
+      "refunded": "Remboursée",
+      "draft": "Brouillon",
+      "disputed": "Litige en cours",
+      "unknown": "Statut indisponible"
+    }
+  },
+  "creatorCampaignAnalytics": {
+    "exportRateLimitTitle": "Limite d'exportation atteinte.",
+    "exportRateLimitGuidance": "Trop de demandes de téléchargement ont été effectuées récemment. Patientez avant de réessayer : vos graphiques analytiques restent disponibles.",
+    "exportFailed": "L'exportation a échoué. Veuillez réessayer.",
+    "reportDownloadFailed": "Le téléchargement du rapport a échoué. Veuillez réessayer."
+  },
+  "impactReport": {
+    "publishedOn": "Publié le {{date}}",
+    "achievedOn": "Atteint le {{date}}"
   }
 }

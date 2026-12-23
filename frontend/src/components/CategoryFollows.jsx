@@ -39,21 +39,36 @@ export function useCategoryFollows() {
     setLoading(true);
     setError('');
     try {
-      const [all, mine] = await Promise.all([
-        api.getCategories().catch(() => null),
-        userId ? api.getCategoryFollows().catch(() => []) : Promise.resolve([]),
-      ]);
+      const promises = [api.getCategories()];
+      if (userId) {
+        promises.push(api.getCategoryFollows());
+      }
+      const results = await Promise.allSettled(promises);
+      const categoriesResult = results[0];
+      if (categoriesResult.status === 'rejected') {
+        throw categoriesResult.reason;
+      }
+      const all = categoriesResult.value;
       const list =
         Array.isArray(all) && all.length
           ? all
           : FOLLOWABLE_CATEGORIES.map((category) => ({ category }));
       setCategories(list);
+
+      let mine = [];
+      if (userId && results[1]) {
+        if (results[1].status === 'fulfilled') {
+          mine = results[1].value;
+        } else {
+          setError(results[1].reason?.message || 'Personal read outage');
+        }
+      }
+
       const mineSet = new Set(
         (Array.isArray(mine) ? mine : []).map((row) =>
           typeof row === 'string' ? row : row.category
         )
       );
-      // The public list also carries `following` when authenticated.
       for (const entry of list) {
         if (entry.following) mineSet.add(entry.category);
       }

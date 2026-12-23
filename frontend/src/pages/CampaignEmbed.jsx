@@ -168,11 +168,18 @@ export default function CampaignEmbed() {
 
   const target = Number(stats.target_amount) || 0;
   const raised = Number(stats.raised_amount) || 0;
-  const percentage = Number.isFinite(Number(stats.progress_percentage))
-    ? Number(stats.progress_percentage)
+  const providedPercentage =
+    stats.progress_percentage === null ||
+    stats.progress_percentage === undefined ||
+    stats.progress_percentage === ''
+      ? NaN
+      : Number(stats.progress_percentage);
+  const percentage = Number.isFinite(providedPercentage)
+    ? providedPercentage
     : target > 0
-      ? Math.round((raised / target) * 10) / 10
+      ? Math.round((raised / target) * 1000) / 10
       : 0;
+  const progressValue = Math.min(100, Math.max(0, Math.round(percentage)));
   const backerCount = Number(stats.contributor_count) || 0;
   const recentBackers = Array.isArray(stats.recent_backers) ? stats.recent_backers : [];
   const contributionUrl =
@@ -263,15 +270,16 @@ export default function CampaignEmbed() {
             overflow: 'hidden',
           }}
           role="progressbar"
-          aria-valuenow={Math.round(percentage)}
+          aria-valuenow={progressValue}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-label={`${Math.round(percentage)}% funded`}
+          aria-valuetext={`${percentage}% funded`}
+          aria-label="Funding progress"
         >
           <div
             style={{
               height: '100%',
-              width: `${Math.min(100, percentage)}%`,
+              width: `${progressValue}%`,
               background: '#7c3aed',
               borderRadius: '99px',
               transition: 'width 0.3s ease',

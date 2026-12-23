@@ -103,17 +103,30 @@ function CommentItem({
     (campaign?.creator_id && String(comment.author_id) === String(campaign?.creator_id));
   const canDelete = isAuthor || isModerator;
 
+  const [upvoting, setUpvoting] = useState(false);
+
   async function toggleUpvote() {
     if (!currentUserId) {
       toast?.('Please log in to upvote questions', 'error');
       return;
     }
+    if (upvoting) return;
+    setUpvoting(true);
+    const prevUpvoted = userUpvoted;
+    const prevCount = upvotesCount;
+    // Optimistic update
+    setUserUpvoted(!prevUpvoted);
+    setUpvotesCount(prevCount + (prevUpvoted ? -1 : 1));
     try {
       const res = await api.upvoteCampaignComment(campaignId, comment.id);
       setUserUpvoted(res.upvoted);
       setUpvotesCount(res.upvotes_count);
     } catch (err) {
+      setUserUpvoted(prevUpvoted);
+      setUpvotesCount(prevCount);
       setError(err.message || 'Could not upvote comment');
+    } finally {
+      setUpvoting(false);
     }
   }
 
@@ -265,6 +278,7 @@ function CommentItem({
         <button
           type="button"
           onClick={toggleUpvote}
+          disabled={upvoting}
           title={userUpvoted ? 'Remove upvote' : 'Upvote question'}
           style={{
             background: userUpvoted ? 'var(--color-accent-bg, #eff6ff)' : 'transparent',
@@ -276,7 +290,8 @@ function CommentItem({
               : '1px solid var(--color-border-light, #d1d5db)',
             borderRadius: '4px',
             padding: '0.15rem 0.45rem',
-            cursor: 'pointer',
+            cursor: upvoting ? 'not-allowed' : 'pointer',
+            opacity: upvoting ? 0.7 : 1,
             fontSize: '0.78rem',
             display: 'inline-flex',
             alignItems: 'center',

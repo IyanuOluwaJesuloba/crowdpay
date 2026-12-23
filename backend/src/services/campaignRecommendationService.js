@@ -206,6 +206,9 @@ async function getRecommendedCampaigns(userId, options = {}) {
          AND c.id NOT IN (
            SELECT campaign_id FROM contributions ctr JOIN users u2 ON u2.wallet_public_key = ctr.sender_public_key WHERE u2.id = $1
          )
+         AND c.id NOT IN (
+           SELECT campaign_id FROM campaign_recommendation_dismissals WHERE user_id = $1
+         )
        ORDER BY c.created_at DESC, c.raised_amount DESC
        LIMIT $2`,
       [userId, limit]

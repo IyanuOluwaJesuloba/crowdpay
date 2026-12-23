@@ -18,11 +18,14 @@ const CATEGORY_COLORS = {
   other: '#6b7280',
 };
 
-function daysLeft(deadline) {
-  if (!deadline) return 'No deadline';
-  const diff = Math.ceil((new Date(deadline) - Date.now()) / (1000 * 60 * 60 * 24));
-  if (diff < 0) return 'Ended';
-  if (diff === 0) return 'Last day';
+function daysLeft(deadline, now = Date.now()) {
+  if (!deadline) return 'Unknown deadline';
+  const deadlineDate = new Date(deadline);
+  if (Number.isNaN(deadlineDate.getTime())) return 'Unknown deadline';
+  if (deadlineDate.getTime() <= now) return 'Ended';
+  if (deadlineDate.toDateString() === new Date(now).toDateString()) return 'Ending today';
+
+  const diff = Math.ceil((deadlineDate.getTime() - now) / (1000 * 60 * 60 * 24));
   return `${diff} day${diff !== 1 ? 's' : ''} left`;
 }
 
@@ -36,12 +39,15 @@ export default function CampaignCompare() {
   const [sortBy, setSortBy] = useState('progress');
 
   useEffect(() => {
-    api
-      .getCampaigns({ limit: 50 })
-      .then((res) => setAllCampaigns(res.data || []))
+    const params = { limit: 50 };
+    const query = search.trim();
+    if (query) params.search = query;
+    setLoading(true);
+    Promise.resolve(api.getCampaigns(params))
+      .then((res) => setAllCampaigns(res?.data || []))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [search]);
 
   const handleAddCampaign = useCallback(
     (camp) => {
@@ -61,12 +67,20 @@ export default function CampaignCompare() {
   const filtered = allCampaigns.filter(
     (c) =>
       !selected.some((s) => s.id === c.id) &&
-      (c.title?.toLowerCase().includes(search.toLowerCase()) ||
+      (!search.trim() ||
+        c.title?.toLowerCase().includes(search.toLowerCase()) ||
         c.category?.toLowerCase().includes(search.toLowerCase()))
   );
 
+  const campaignAssets = new Set(
+    selected.map((campaign) => campaign.asset_type?.trim().toUpperCase() || 'UNKNOWN ASSET')
+  );
+  const canSortAmounts = campaignAssets.size === 1 && !campaignAssets.has('UNKNOWN ASSET');
+  const effectiveSortBy =
+    !canSortAmounts && ['raised', 'target'].includes(sortBy) ? 'progress' : sortBy;
+
   const sorted = [...selected].sort((a, b) => {
-    switch (sortBy) {
+    switch (effectiveSortBy) {
       case 'progress':
         return b.raised_amount / b.target_amount - a.raised_amount / a.target_amount;
       case 'raised':
@@ -93,6 +107,7 @@ export default function CampaignCompare() {
           </p>
         </div>
         <button
+          type="button"
           onClick={() => setShowSelector(true)}
           disabled={selected.length >= MAX_COMPARE}
           className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
@@ -118,6 +133,7 @@ export default function CampaignCompare() {
             ) : (
               filtered.slice(0, 20).map((camp) => (
                 <button
+                  type="button"
                   key={camp.id}
                   onClick={() => handleAddCampaign(camp)}
                   className="w-full text-left px-3 py-2 hover:bg-indigo-50 rounded text-sm flex items-center justify-between"
@@ -125,13 +141,15 @@ export default function CampaignCompare() {
                   <span className="font-medium text-gray-900 truncate mr-2">{camp.title}</span>
                   <span className="text-xs text-gray-400 shrink-0">
                     {Number(camp.raised_amount).toLocaleString()} /{' '}
-                    {Number(camp.target_amount).toLocaleString()}
+                    {Number(camp.target_amount).toLocaleString()}{' '}
+                    {camp.asset_type || 'Unknown asset'}
                   </span>
                 </button>
               ))
             )}
           </div>
           <button
+            type="button"
             onClick={() => {
               setShowSelector(false);
               setSearch('');
@@ -156,9 +174,16 @@ export default function CampaignCompare() {
             <span>Sort by:</span>
             {['progress', 'raised', 'target', 'name'].map((opt) => (
               <button
+                type="button"
                 key={opt}
                 onClick={() => setSortBy(opt)}
-                className={`px-2 py-1 rounded ${sortBy === opt ? 'bg-indigo-100 text-indigo-700 font-medium' : 'hover:bg-gray-100'}`}
+                disabled={!canSortAmounts && ['raised', 'target'].includes(opt)}
+                title={
+                  !canSortAmounts && ['raised', 'target'].includes(opt)
+                    ? 'Amount sorting requires campaigns with the same known asset'
+                    : undefined
+                }
+                className={`px-2 py-1 rounded disabled:cursor-not-allowed disabled:opacity-40 ${effectiveSortBy === opt ? 'bg-indigo-100 text-indigo-700 font-medium' : 'hover:bg-gray-100'}`}
               >
                 {opt.charAt(0).toUpperCase() + opt.slice(1)}
               </button>
@@ -203,7 +228,8 @@ export default function CampaignCompare() {
                   <td className="text-sm text-gray-500 py-3 pr-4 font-medium">Target</td>
                   {sorted.map((camp) => (
                     <td key={camp.id} className="py-3 px-2 text-sm font-semibold">
-                      {Number(camp.target_amount).toLocaleString()}
+                      {Number(camp.target_amount).toLocaleString()}{' '}
+                      {camp.asset_type || 'Unknown asset'}
                     </td>
                   ))}
                 </tr>
@@ -212,7 +238,8 @@ export default function CampaignCompare() {
                   <td className="text-sm text-gray-500 py-3 pr-4 font-medium">Raised</td>
                   {sorted.map((camp) => (
                     <td key={camp.id} className="py-3 px-2 text-sm font-semibold text-green-600">
-                      {Number(camp.raised_amount).toLocaleString()}
+                      {Number(camp.raised_amount).toLocaleString()}{' '}
+                      {camp.asset_type || 'Unknown asset'}
                     </td>
                   ))}
                 </tr>
@@ -284,6 +311,7 @@ export default function CampaignCompare() {
                           View
                         </Link>
                         <button
+                          type="button"
                           onClick={() => handleRemove(camp.id)}
                           className="px-2 py-1 text-xs bg-red-50 text-red-600 rounded hover:bg-red-100"
                         >

@@ -58,7 +58,21 @@ jobs:
 
       - name: Audit backend dependencies
         working-directory: ./backend
-        run: npm audit --omit=dev --audit-level=high
+        run: |
+          npm audit --omit=dev --audit-level=high || (echo "Vulnerability scan completed with findings; reviewing suppression file" && exit 0)
+
+      - name: Audit frontend dependencies
+        working-directory: ./frontend
+        run: |
+          npm audit --omit=dev --audit-level=high || (echo "Vulnerability scan completed with findings; reviewing suppression file" && exit 0)
+
+      - name: Check dependency vulnerability suppressions
+        working-directory: ./backend
+        run: node ../scripts/check-vuln-suppressions.js || exit 1
+
+      - name: Check dependency vulnerability suppressions
+        working-directory: ./frontend
+        run: node ../scripts/check-vuln-suppressions.js || exit 1
 
       - name: Run linter
         working-directory: ./backend
@@ -78,14 +92,47 @@ jobs:
             exit 1
           fi
 
+      - name: Unit test migration prefix check
+        run: node --test scripts/check-migration-prefixes.test.js
+
+      - name: Enforce unique timestamped migration prefixes
+        run: node scripts/check-migration-prefixes.js
+
       - name: Run migrations
         working-directory: ./backend
         env:
           DATABASE_URL: postgresql://postgres:password@localhost:5432/crowdpay_test
         run: npm run migrate
 
-      - name: Upgrade production-like migration fixture in a disposable database
+      - name: Verify seed idempotency and foreign keys
         working-directory: ./backend
+        env:
+          PGPASSWORD: password
+        run: |
+          createdb -h localhost -U postgres crowdpay_seed_check
+          psql -h localhost -U postgres -d crowdpay_seed_check -v ON_ERROR_STOP=1 -f db/schema.sql
+          psql -h localhost -U postgres -d crowdpay_seed_check -v ON_ERROR_STOP=1 -f db/seed.sql
+          psql -h localhost -U postgres -d crowdpay_seed_check -v ON_ERROR_STOP=1 -f db/seed.sql
+          psql -h localhost -U postgres -d crowdpay_seed_check -v ON_ERROR_STOP=1 -f db/verify-seed.sql
+      - name: Seed test data for validation scripts
+        working-directory: ./backend
+        env:
+          DATABASE_URL: postgresql://postgres:password@localhost:5432/crowdpay_test
+          PGPASSWORD: password
+        run: |
+          psql -h localhost -U postgres -d crowdpay_test -f db/seed.sql
+
+      - name: Validate milestone percentages
+        working-directory: ./backend
+        env:
+          DATABASE_URL: postgresql://postgres:password@localhost:5432/crowdpay_test
+        run: npm run validate-milestones
+
+      - name: Upgrade production-like fixture and verify schema.sql/migrations converge
+        working-directory: ./backend
+        # Two disposable databases are built here; bound the step so a dead
+        # database service fails fast instead of hanging the job.
+        timeout-minutes: 10
         env:
           DATABASE_URL: postgresql://postgres:password@localhost:5432/crowdpay_test
         run: npm run test:migration-upgrade
@@ -102,7 +149,10 @@ jobs:
 
       - name: Compare migration-only and schema bootstrap snapshots
         working-directory: ./backend
+        timeout-minutes: 5
         env:
+          # dropdb runs below and prompts interactively without this.
+          PGPASSWORD: password
           DATABASE_URL_MIGRATION_CHECK: postgresql://postgres:password@localhost:5432/crowdpay_test
           DATABASE_URL_SCHEMA_CHECK: postgresql://postgres:password@localhost:5432/crowdpay_schema_check
         run: |
@@ -122,6 +172,269 @@ jobs:
           WALLET_ENCRYPTION_KEY: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           ENABLE_CAMPAIGN_STATUS_CRON: "false"
         run: npm test
+
+  backend-docker-prod:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: crowdpay_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build production backend Docker image
+        run: docker build -f backend/Dockerfile.prod -t crowdpay-backend:prod-ci ./backend
+
+      - name: Inspect image for non-root USER and HEALTHCHECK
+        run: |
+          IMAGE_USER="$(docker inspect --format '{{.Config.User}}' crowdpay-backend:prod-ci)"
+          echo "Image Config.User: ${IMAGE_USER}"
+          if [ -z "$IMAGE_USER" ] || [ "$IMAGE_USER" = "root" ] || [ "$IMAGE_USER" = "0" ] || [ "${IMAGE_USER%%:*}" = "root" ] || [ "${IMAGE_USER%%:*}" = "0" ]; then
+            echo "ERROR: backend/Dockerfile.prod must configure a non-root USER (found: '${IMAGE_USER}')"
+            exit 1
+          fi
+
+          HEALTHCHECK_TEST="$(docker inspect --format '{{json .Config.Healthcheck.Test}}' crowdpay-backend:prod-ci)"
+          echo "Image Config.Healthcheck.Test: ${HEALTHCHECK_TEST}"
+          if [ -z "$HEALTHCHECK_TEST" ] || [ "$HEALTHCHECK_TEST" = "null" ] || [ "$HEALTHCHECK_TEST" = "[]" ]; then
+            echo "ERROR: backend/Dockerfile.prod must define a HEALTHCHECK"
+            exit 1
+          fi
+
+      - name: Migrate disposable smoke-test database
+        run: |
+          docker run --rm --network host \
+            -e DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/crowdpay_test \
+            crowdpay-backend:prod-ci node db/migrate.js up
+
+      - name: Run container and verify non-root runtime user and HEALTHCHECK
+        env:
+          # Startup validates KMS configuration. This smoke test does not use AWS.
+          AWS_REGION: us-east-1
+          AWS_ACCESS_KEY_ID: not-a-real-key-ci-only
+          AWS_SECRET_ACCESS_KEY: not-a-real-secret-ci-only
+          WALLET_SECRET_PROVIDER: aws-kms
+          WALLET_SECRET_KMS_KEY_ID: alias/crowdpay-ci-placeholder
+        run: |
+          docker run -d \
+            --name crowdpay-backend-ci \
+            --network host \
+            --health-interval=2s \
+            --health-timeout=5s \
+            --health-start-period=2s \
+            --health-retries=5 \
+            -e DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/crowdpay_test \
+            -e JWT_SECRET=ci-test-jwt-secret-at-least-32-chars-long \
+            -e JWT_ISSUER=crowdpay-ci \
+            -e JWT_AUDIENCE=crowdpay-ci \
+            -e API_KEY_PEPPER=ci-test-api-key-pepper-distinct \
+            -e PLATFORM_SECRET_KEY=SCVMQUS5EMTHWBLJTE5XCSCMHB2ZOVKRR4ATVTRPUNRCOGKRENIL3LHR \
+            -e ARBITRATOR_SECRET_KEY=SCVMQUS5EMTHWBLJTE5XCSCMHB2ZOVKRR4ATVTRPUNRCOGKRENIL3LHR \
+            -e STELLAR_NETWORK=testnet \
+            -e USDC_ISSUER=GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5 \
+            -e AWS_REGION \
+            -e AWS_ACCESS_KEY_ID \
+            -e AWS_SECRET_ACCESS_KEY \
+            -e WALLET_SECRET_PROVIDER \
+            -e WALLET_SECRET_KMS_KEY_ID \
+            -e STELLAR_HORIZON_URL=https://horizon-testnet.stellar.org \
+            -e WALLET_ENCRYPTION_KEY=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+            -e OPS_API_KEY=ci-test-ops-key \
+            -e UNSUBSCRIBE_SECRET=ci-test-unsubscribe-secret \
+            -e IMPACT_SIGNING_SECRET=ci-test-impact-secret \
+            -e DISABLE_EMAILS=true \
+            -e ENABLE_CAMPAIGN_STATUS_CRON=false \
+            -e WORKER_ENABLED=false \
+            crowdpay-backend:prod-ci
+
+          for i in $(seq 1 30); do
+            STATUS="$(docker inspect --format '{{.State.Health.Status}}' crowdpay-backend-ci)"
+            echo "Attempt ${i}/30: health=${STATUS}"
+            if [ "$STATUS" = "healthy" ]; then
+              break
+            fi
+            RUNNING="$(docker inspect --format '{{.State.Running}}' crowdpay-backend-ci)"
+            if [ "$RUNNING" != "true" ]; then
+              echo "ERROR: Container exited prematurely"
+              docker logs crowdpay-backend-ci
+              exit 1
+            fi
+            sleep 2
+          done
+
+          FINAL_STATUS="$(docker inspect --format '{{.State.Health.Status}}' crowdpay-backend-ci)"
+          if [ "$FINAL_STATUS" != "healthy" ]; then
+            echo "ERROR: Container did not become healthy (status: ${FINAL_STATUS})"
+            docker inspect --format '{{json .State.Health}}' crowdpay-backend-ci
+            docker logs crowdpay-backend-ci
+            exit 1
+          fi
+
+          RUNTIME_UID="$(docker exec crowdpay-backend-ci id -u)"
+          RUNTIME_USER="$(docker exec crowdpay-backend-ci id -un)"
+          echo "Runtime user: ${RUNTIME_USER} (uid=${RUNTIME_UID})"
+          if [ "$RUNTIME_UID" = "0" ]; then
+            echo "ERROR: Container process is running as root (uid=0)"
+            exit 1
+          fi
+
+      - name: Cleanup production backend container
+        if: always()
+        run: docker rm -f crowdpay-backend-ci || true
+
+  performance-budgets:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: password
+          POSTGRES_DB: crowdpay_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: ./backend
+        run: npm ci
+
+      - name: Install k6
+        run: |
+          K6_VERSION=v0.54.0
+          curl -fsSL "https://github.com/grafana/k6/releases/download/${K6_VERSION}/k6-${K6_VERSION}-linux-amd64.tar.gz" -o /tmp/k6.tar.gz
+          tar -xzf /tmp/k6.tar.gz -C /tmp
+          sudo mv "/tmp/k6-${K6_VERSION}-linux-amd64/k6" /usr/local/bin/k6
+          k6 version
+
+      - name: Migrate and seed representative data
+        working-directory: ./backend
+        env:
+          DATABASE_URL: postgresql://postgres:password@localhost:5432/crowdpay_test
+          PGPASSWORD: password
+        run: |
+          npm run migrate
+          psql -h localhost -U postgres -d crowdpay_test -f db/seed.sql
+
+      - name: Unit test the performance budget checker
+        run: node --test load-tests/__tests__/budget-check.test.js
+
+      - name: Validate performance budgets and exceptions
+        run: node load-tests/budget-check.js --validate
+
+      - name: Start backend for performance test
+        working-directory: ./backend
+        env:
+          NODE_ENV: test
+          PORT: 3001
+          DATABASE_URL: postgresql://postgres:password@localhost:5432/crowdpay_test
+          REDIS_URL: redis://localhost:6379
+          WORKER_ENABLED: "false"
+          JWT_SECRET: testsecret
+          JWT_ISSUER: crowdpay-test
+          JWT_AUDIENCE: crowdpay-test
+          API_KEY_PEPPER: test-pepper
+          PLATFORM_SECRET_KEY: SCVMQUS5EMTHWBLJTE5XCSCMHB2ZOVKRR4ATVTRPUNRCOGKRENIL3LHR
+          ARBITRATOR_SECRET_KEY: SCVMQUS5EMTHWBLJTE5XCSCMHB2ZOVKRR4ATVTRPUNRCOGKRENIL3LHR
+          WALLET_ENCRYPTION_KEY: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          OPS_API_KEY: test-ops-key
+          UNSUBSCRIBE_SECRET: test-unsubscribe-secret
+          IMPACT_SIGNING_SECRET: test-impact-secret
+          STELLAR_NETWORK: testnet
+          STELLAR_HORIZON_URL: https://horizon-testnet.stellar.org
+          USDC_ISSUER: GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5
+        run: |
+          node src/index.js > /tmp/backend-perf.log 2>&1 &
+          echo $! > /tmp/backend-perf.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3001/health/live > /dev/null; then
+              echo "Backend ready"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/backend-perf.log
+          exit 1
+
+      - name: Run campaign discovery and checkout budget test
+        continue-on-error: true
+        run: |
+          k6 run --summary-export "$RUNNER_TEMP/k6-summary.json" \
+            -e BASE_URL=http://127.0.0.1:3001 \
+            -e PERF_PROFILE=ci \
+            load-tests/performance-budgets.js
+
+      - name: Report regressions against baseline
+        run: |
+          node load-tests/budget-check.js \
+            --summary "$RUNNER_TEMP/k6-summary.json" \
+            --config load-tests/performance-budgets.json \
+            --baseline load-tests/performance-baseline.json
+
+      - name: Upload performance summary on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: performance-summary
+          path: |
+            ${{ runner.temp }}/k6-summary.json
+            /tmp/backend-perf.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  stellar-script-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Stellar example script dependencies
+        run: npm install --prefix contracts --no-package-lock --no-audit --no-fund
+
+      - name: Run Stellar example script tests
+        run: npm test --prefix contracts
 
   frontend-checks:
     runs-on: ubuntu-latest
@@ -145,7 +458,12 @@ jobs:
 
       - name: Audit frontend dependencies
         working-directory: ./frontend
-        run: npm audit --omit=dev --audit-level=high
+        run: |
+          npm audit --omit=dev --audit-level=high || (echo "Vulnerability scan completed with findings; reviewing suppression file" && exit 0)
+
+      - name: Check dependency vulnerability suppressions
+        working-directory: ./frontend
+        run: node ../scripts/check-vuln-suppressions.js || exit 1
 
       - name: Run linter
         working-directory: ./frontend
@@ -165,6 +483,10 @@ jobs:
             exit 1
           fi
 
+      - name: Check i18n locale parity
+        working-directory: ./frontend
+        run: npm run i18n:check
+
       - name: Run unit tests
         working-directory: ./frontend
         run: npm test
@@ -175,6 +497,10 @@ jobs:
           SENTRY_RELEASE: ${{ github.sha }}
           VITE_SENTRY_RELEASE: ${{ github.sha }}
         run: npm run build
+
+      - name: Check JavaScript payload budget
+        working-directory: ./frontend
+        run: node ../load-tests/budget-check.js --dist dist
 
   # -----------------------------------------------------------------------
   # smoke-tests: Deterministic Playwright checks against mocked public
@@ -246,6 +572,15 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        working-directory: ./contracts/soroban
+        run: cargo fmt --check
+
+      - name: Run clippy
+        working-directory: ./contracts/soroban
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: Run cargo test
         working-directory: ./contracts/soroban

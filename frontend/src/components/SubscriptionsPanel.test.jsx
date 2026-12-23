@@ -72,4 +72,53 @@ describe('SubscriptionsPanel', () => {
 
     expect(await screen.findByText(/no recurring pledges yet/)).toBeInTheDocument();
   });
+
+  it('keeps success receipt and subscriptions visible when subsequent list refresh fails, and allows retry', async () => {
+    api.getMySubscriptions
+      .mockResolvedValueOnce({ subscriptions: [subscription] })
+      .mockRejectedValueOnce(new Error('Network error on refresh'));
+
+    api.cancelSubscription.mockResolvedValue({
+      cancelled: 2,
+      nonCancellable: 0,
+      estimatedRefundDate: '2026-12-16T00:00:00.000Z',
+    });
+
+    renderPanel();
+
+    expect(await screen.findByText('Solar Grid')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() =>
+      expect(api.cancelSubscription).toHaveBeenCalledWith('campaign-123', 'sub-1')
+    );
+
+    // Verify cancellation receipt is shown despite refresh error
+    expect(await screen.findByText(/2 future payments cancelled/)).toBeInTheDocument();
+    expect(screen.getByText('Solar Grid')).toBeInTheDocument();
+    expect(screen.getByText('Network error on refresh')).toBeInTheDocument();
+
+    // Mock successful refresh on retry
+    api.getMySubscriptions.mockResolvedValueOnce({
+      subscriptions: [{ ...subscription, status: 'cancelled' }],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry refresh' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('cancelled', { exact: true })).toBeInTheDocument();
+    });
+    expect(api.getMySubscriptions).toHaveBeenCalledTimes(3);
+    expect(api.cancelSubscription).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Network error on refresh')).not.toBeInTheDocument();
+  });
+
+  it('shows error state on initial load failure without rendering panel data', async () => {
+    api.getMySubscriptions.mockRejectedValueOnce(new Error('Initial load failed'));
+    renderPanel();
+
+    expect(await screen.findByText('Initial load failed')).toBeInTheDocument();
+    expect(screen.queryByText('Solar Grid')).not.toBeInTheDocument();
+  });
 });

@@ -9,18 +9,23 @@ import {
   Tooltip,
   CartesianGrid,
 } from 'recharts';
+import { safeLocalStorage, safeSessionStorage } from '../lib/safeStorage';
 
 export default function OpsCenter() {
   const { t } = useTranslation();
   const [apiKey, setApiKey] = useState(
-    () => localStorage.getItem('cp_ops_api_key') || sessionStorage.getItem('cp_ops_api_key') || ''
+    () =>
+      safeSessionStorage.getItem('cp_ops_api_key') ||
+      safeLocalStorage.getItem('cp_ops_api_key') ||
+      ''
   );
   const [tempKey, setTempKey] = useState('');
-  const [rememberKey, setRememberKey] = useState(true);
+  const [rememberKey, setRememberKey] = useState(false);
   const [authError, setAuthError] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [isStale, setIsStale] = useState(false);
   const [healthData, setHealthData] = useState(null);
   const [incidents, setIncidents] = useState([]);
   const [incidentTab, setIncidentTab] = useState('open'); // 'open' | 'resolved'
@@ -61,8 +66,10 @@ export default function OpsCenter() {
         if (match) headers['x-csrf-token'] = decodeURIComponent(match[1]);
       }
       const res = await fetch(url, { ...options, headers });
-      if (res.status === 401) {
-        throw new Error('UNAUTHORIZED_OPS');
+      if (res.status === 401 || res.status === 403) {
+        safeLocalStorage.removeItem('cp_ops_api_key');
+        safeSessionStorage.removeItem('cp_ops_api_key');
+        throw new Error(res.status === 403 ? 'FORBIDDEN_OPS' : 'UNAUTHORIZED_OPS');
       }
       return res;
     },
@@ -74,41 +81,59 @@ export default function OpsCenter() {
       if (!apiKey) return;
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
-      setErrorMsg('');
 
       try {
         // 1. Health data
         const healthRes = await fetchWithAuth(`/api/ops/health${isRefresh ? '?fresh=true' : ''}`);
-        if (healthRes.ok) {
-          const hJson = await healthRes.json();
-          setHealthData(hJson.data);
+        if (!healthRes.ok) {
+          throw new Error(`Failed to fetch operations data (HTTP ${healthRes.status}).`);
         }
+        const hJson = await healthRes.json();
 
         // 2. Open Incidents
         const openIncRes = await fetchWithAuth('/api/ops/incidents?status=open');
-        if (openIncRes.ok) {
-          const incJson = await openIncRes.json();
-          setIncidents(incJson.incidents || []);
+        if (!openIncRes.ok) {
+          throw new Error(`Failed to fetch operations data (HTTP ${openIncRes.status}).`);
         }
+        const incJson = await openIncRes.json();
 
         // 3. Resolved Incidents
         const resIncRes = await fetchWithAuth('/api/ops/incidents?status=resolved&limit=10');
-        if (resIncRes.ok) {
-          const resJson = await resIncRes.json();
-          setResolvedIncidents(resJson.incidents || []);
+        if (!resIncRes.ok) {
+          throw new Error(`Failed to fetch operations data (HTTP ${resIncRes.status}).`);
         }
+        const resJson = await resIncRes.json();
 
         // 4. Wallet audit
         const auditRes = await fetchWithAuth('/api/ops/campaigns/wallet-audit');
-        if (auditRes.ok) {
-          const aJson = await auditRes.json();
-          setWalletAudit(aJson.wallets || []);
+        if (!auditRes.ok) {
+          throw new Error(`Failed to fetch operations data (HTTP ${auditRes.status}).`);
         }
+        const aJson = await auditRes.json();
+
+        setHealthData(hJson.data);
+        setIncidents(incJson.incidents || []);
+        setResolvedIncidents(resJson.incidents || []);
+        setWalletAudit(aJson.wallets || []);
+        setIsStale(false);
+        setErrorMsg('');
       } catch (err) {
-        if (err.message === 'UNAUTHORIZED_OPS') {
-          setAuthError('Authentication failed: Invalid OPS_API_KEY.');
+        if (err.message === 'UNAUTHORIZED_OPS' || err.message === 'FORBIDDEN_OPS') {
+          setAuthError(
+            err.message === 'FORBIDDEN_OPS'
+              ? 'Access forbidden: Insufficient permissions for OPS_API_KEY.'
+              : 'Authentication failed: Invalid OPS_API_KEY.'
+          );
           setApiKey('');
+          setHealthData(null);
+          setIncidents([]);
+          setResolvedIncidents([]);
+          setWalletAudit([]);
+          setIsStale(false);
+          safeLocalStorage.removeItem('cp_ops_api_key');
+          safeSessionStorage.removeItem('cp_ops_api_key');
         } else {
+          setIsStale(true);
           setErrorMsg(err.message || 'Failed to fetch operations data.');
         }
       } finally {
@@ -133,17 +158,19 @@ export default function OpsCenter() {
     if (!tempKey.trim()) return;
     const clean = tempKey.trim();
     if (rememberKey) {
-      localStorage.setItem('cp_ops_api_key', clean);
+      safeLocalStorage.setItem('cp_ops_api_key', clean);
+      safeSessionStorage.removeItem('cp_ops_api_key');
     } else {
-      sessionStorage.setItem('cp_ops_api_key', clean);
+      safeSessionStorage.setItem('cp_ops_api_key', clean);
+      safeLocalStorage.removeItem('cp_ops_api_key');
     }
     setAuthError('');
     setApiKey(clean);
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('cp_ops_api_key');
-    sessionStorage.removeItem('cp_ops_api_key');
+    safeLocalStorage.removeItem('cp_ops_api_key');
+    safeSessionStorage.removeItem('cp_ops_api_key');
     setApiKey('');
     setHealthData(null);
   };
@@ -272,9 +299,17 @@ export default function OpsCenter() {
                 htmlFor="rememberKey"
                 style={{ fontSize: '0.85rem', color: '#94a3b8', cursor: 'pointer' }}
               >
-                Remember key in this browser session
+                Remember key in localStorage (not recommended on shared devices)
               </label>
             </div>
+
+            {rememberKey && (
+              <div style={styles.warningAlert} role="alert">
+                ⚠️ Warning: Storing privileged keys in localStorage persists across browser sessions
+                and increases exposure to XSS attacks. By default, keys are kept only in the current
+                session.
+              </div>
+            )}
 
             <button type="submit" style={styles.primaryBtn}>
               Unlock Operations Centre
@@ -299,19 +334,25 @@ export default function OpsCenter() {
 
         <div style={styles.headerActions}>
           <button
+            type="button"
             onClick={() => loadDashboardData(true)}
             disabled={refreshing}
             style={styles.refreshBtn}
           >
             {refreshing ? 'Refreshing...' : '↻ Refresh Telemetry'}
           </button>
-          <button onClick={handleLogout} style={styles.secondaryBtn}>
+          <button type="button" onClick={handleLogout} style={styles.secondaryBtn}>
             Lock / Change Key
           </button>
         </div>
       </div>
 
       {errorMsg && <div style={styles.errorAlert}>{errorMsg}</div>}
+      {isStale && healthData && (
+        <div style={styles.errorAlert} role="status">
+          Showing the last successful dashboard data; the latest refresh failed.
+        </div>
+      )}
 
       {/* Main Health Score Gauge & Top Stats */}
       <div style={styles.overviewGrid}>
@@ -424,12 +465,14 @@ export default function OpsCenter() {
         <h2 style={styles.sectionTitle}>Incident Management & Runbooks</h2>
         <div style={styles.tabSwitch}>
           <button
+            type="button"
             onClick={() => setIncidentTab('open')}
             style={incidentTab === 'open' ? styles.tabActive : styles.tabInactive}
           >
             Active Incidents ({incidents.length})
           </button>
           <button
+            type="button"
             onClick={() => setIncidentTab('resolved')}
             style={incidentTab === 'resolved' ? styles.tabActive : styles.tabInactive}
           >
@@ -476,11 +519,19 @@ export default function OpsCenter() {
 
                 <div style={styles.incidentActions}>
                   {inc.status === 'open' && (
-                    <button onClick={() => handleAcknowledge(inc.id)} style={styles.ackBtn}>
+                    <button
+                      type="button"
+                      onClick={() => handleAcknowledge(inc.id)}
+                      style={styles.ackBtn}
+                    >
                       ✓ Acknowledge
                     </button>
                   )}
-                  <button onClick={() => handleOpenRunbook(inc)} style={styles.runbookBtn}>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenRunbook(inc)}
+                    style={styles.runbookBtn}
+                  >
                     ⚡ Execute Runbook
                   </button>
                 </div>
@@ -577,6 +628,7 @@ export default function OpsCenter() {
                   <td style={styles.td}>
                     {w.deficit_xlm > 0 ? (
                       <button
+                        type="button"
                         onClick={() => handleApproveWalletFunding(w.campaign_id)}
                         style={styles.fundingBtn}
                       >
@@ -602,7 +654,11 @@ export default function OpsCenter() {
                 <h3 style={styles.modalTitle}>Automated Runbook Remediation</h3>
                 <p style={styles.modalSubtitle}>Incident: {selectedIncident?.incident_type}</p>
               </div>
-              <button onClick={() => setActiveRunbookModal(false)} style={styles.closeBtn}>
+              <button
+                type="button"
+                onClick={() => setActiveRunbookModal(false)}
+                style={styles.closeBtn}
+              >
                 ✕
               </button>
             </div>
@@ -614,7 +670,7 @@ export default function OpsCenter() {
                     Triggering this runbook will execute automated diagnostics, safe operational
                     locks, and state recovery.
                   </p>
-                  <button onClick={handleExecuteRunbook} style={styles.primaryBtn}>
+                  <button type="button" onClick={handleExecuteRunbook} style={styles.primaryBtn}>
                     Start Runbook Execution
                   </button>
                 </div>
@@ -688,7 +744,11 @@ export default function OpsCenter() {
             </div>
 
             <div style={styles.modalFooter}>
-              <button onClick={() => setActiveRunbookModal(false)} style={styles.secondaryBtn}>
+              <button
+                type="button"
+                onClick={() => setActiveRunbookModal(false)}
+                style={styles.secondaryBtn}
+              >
                 Close
               </button>
             </div>
@@ -705,7 +765,11 @@ export default function OpsCenter() {
                 <h3 style={styles.modalTitle}>Metric Telemetry History</h3>
                 <p style={styles.modalSubtitle}>{historyMetric}</p>
               </div>
-              <button onClick={() => setHistoryModalOpen(false)} style={styles.closeBtn}>
+              <button
+                type="button"
+                onClick={() => setHistoryModalOpen(false)}
+                style={styles.closeBtn}
+              >
                 ✕
               </button>
             </div>
@@ -745,7 +809,11 @@ export default function OpsCenter() {
             </div>
 
             <div style={styles.modalFooter}>
-              <button onClick={() => setHistoryModalOpen(false)} style={styles.secondaryBtn}>
+              <button
+                type="button"
+                onClick={() => setHistoryModalOpen(false)}
+                style={styles.secondaryBtn}
+              >
                 Close
               </button>
             </div>
@@ -1181,6 +1249,15 @@ const styles = {
     borderRadius: '8px',
     fontSize: '0.85rem',
     marginBottom: '16px',
+  },
+  warningAlert: {
+    backgroundColor: '#f59e0b22',
+    border: '1px solid #f59e0b',
+    color: '#fef3c7',
+    padding: '10px 14px',
+    borderRadius: '8px',
+    fontSize: '0.85rem',
+    marginBottom: '14px',
   },
   modalOverlay: {
     position: 'fixed',

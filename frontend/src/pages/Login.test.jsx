@@ -80,4 +80,55 @@ describe('Login', () => {
     expect(mockLogin).toHaveBeenCalled();
     expect(mockNavigate).toHaveBeenCalledWith('/discover', { replace: true });
   });
+
+  it('exposes the email field with an accessible label, autofill, and keyboard attributes', async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <Login />
+      </MemoryRouter>
+    );
+
+    const emailInput = screen.getByLabelText(/^email$/i);
+    expect(screen.getByRole('textbox', { name: /^email$/i })).toBe(emailInput);
+    expect(emailInput).toHaveAttribute('id', 'login-email');
+    expect(emailInput).toHaveAttribute('name', 'email');
+    expect(emailInput).toHaveAttribute('type', 'email');
+    expect(emailInput).toHaveAttribute('autocomplete', 'email');
+    expect(emailInput).toHaveAttribute('inputmode', 'email');
+    expect(emailInput).toHaveAttribute('autocapitalize', 'none');
+    expect(emailInput).toHaveAttribute('autocorrect', 'off');
+    expect(emailInput).toHaveAttribute('spellcheck', 'false');
+    expect(emailInput).toBeRequired();
+
+    await user.type(emailInput, 'member@example.com');
+    expect(screen.getByLabelText(/^email$/i)).toHaveValue('member@example.com');
+  });
+
+  it('submits credentials entered via the labeled email control without changing auth behavior', async () => {
+    const userRecord = { id: '2', email: 'member@example.com', name: 'B', role: 'creator' };
+    api.login.mockResolvedValue({
+      token: 'jwt',
+      user: userRecord,
+    });
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <Login />
+      </MemoryRouter>
+    );
+
+    await user.type(screen.getByLabelText(/^email$/i), 'member@example.com');
+    await user.type(screen.getByPlaceholderText(/^password$/i), 'SecretPass1');
+    await user.click(screen.getByRole('button', { name: /log in/i }));
+
+    await waitFor(() => {
+      expect(api.login).toHaveBeenCalledWith({
+        email: 'member@example.com',
+        password: 'SecretPass1',
+      });
+    });
+    expect(mockLogin).toHaveBeenCalledWith(userRecord);
+    expect(mockNavigate).toHaveBeenCalledWith('/discover', { replace: true });
+  });
 });

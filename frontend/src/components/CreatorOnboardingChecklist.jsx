@@ -54,13 +54,15 @@ export default function CreatorOnboardingChecklist({ user, campaigns = [], stats
         </button>
       </div>
 
-      <div className="creator-checklist__progress" aria-label={`${progress.percent}% complete`}>
+      <div className="creator-checklist__progress">
         <div
           className="progress-bar"
           role="progressbar"
+          aria-label="Creator setup checklist progress"
           aria-valuenow={progress.percent}
           aria-valuemin={0}
           aria-valuemax={100}
+          aria-valuetext={`${progress.doneCount} of ${progress.total} steps complete`}
         >
           <div
             className="progress-bar-fill"
@@ -85,6 +87,7 @@ export default function CreatorOnboardingChecklist({ user, campaigns = [], stats
                 {item.label}
               </Link>
             )}
+            <span className="sr-only">{item.done ? 'Completed' : 'Incomplete'}</span>
           </li>
         ))}
       </ul>

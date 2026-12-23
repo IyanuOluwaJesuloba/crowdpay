@@ -19,6 +19,9 @@ export default function Widget() {
   useEffect(() => {
     if (!id) return undefined;
 
+    setData(null);
+    setError('');
+
     let stopped = false;
     let intervalId = null;
     let controller = null;

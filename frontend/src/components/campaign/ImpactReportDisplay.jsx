@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import DOMPurify from 'dompurify';
+import { useTranslation } from 'react-i18next';
+
+function formatReportDate(value, locale) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric' });
+}
 
 /**
  * ImpactReportDisplay — Shows published impact report on campaign page.
@@ -8,6 +16,9 @@ import DOMPurify from 'dompurify';
  * Has impact badge showing the creator published a report.
  */
 export function ImpactReportDisplay({ report, campaignTitle }) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n?.resolvedLanguage || i18n?.language || 'en';
+
   if (!report) {
     return null;
   }
@@ -37,6 +48,7 @@ export function ImpactReportDisplay({ report, campaignTitle }) {
   }
 
   const htmlContent = markdownToHtml(report.content);
+  const publishedOn = formatReportDate(report.publishedAt, locale);
 
   return (
     <section
@@ -102,20 +114,17 @@ export function ImpactReportDisplay({ report, campaignTitle }) {
       )}
 
       {/* Published Date */}
-      <p
-        style={{
-          fontSize: '0.85rem',
-          color: 'var(--color-text-hint)',
-          marginBottom: '1.5rem',
-        }}
-      >
-        Published on{' '}
-        {new Date(report.publishedAt).toLocaleDateString('en-US', {
-          year: 'numeric',
-          month: 'long',
-          day: 'numeric',
-        })}
-      </p>
+      {publishedOn && (
+        <p
+          style={{
+            fontSize: '0.85rem',
+            color: 'var(--color-text-hint)',
+            marginBottom: '1.5rem',
+          }}
+        >
+          {t('impactReport.publishedOn', { date: publishedOn })}
+        </p>
+      )}
 
       {/* Rendered Markdown Content */}
       <div
@@ -303,7 +312,7 @@ export function ImpactReportDisplay({ report, campaignTitle }) {
                     {milestone.description}
                   </div>
                 )}
-                {milestone.achievedAt && (
+                {formatReportDate(milestone.achievedAt, locale) && (
                   <div
                     style={{
                       fontSize: '0.8rem',
@@ -311,7 +320,9 @@ export function ImpactReportDisplay({ report, campaignTitle }) {
                       marginTop: '0.25rem',
                     }}
                   >
-                    Achieved on {new Date(milestone.achievedAt).toLocaleDateString()}
+                    {t('impactReport.achievedOn', {
+                      date: formatReportDate(milestone.achievedAt, locale),
+                    })}
                   </div>
                 )}
               </li>

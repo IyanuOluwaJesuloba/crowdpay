@@ -13,9 +13,11 @@ describe('ForgotPassword page', () => {
   it('submits the forgot password form', async () => {
     renderWithProviders(<ForgotPassword />);
 
+    expect(screen.getByText('Email')).toBeVisible();
     fireEvent.change(screen.getByPlaceholderText(/Email/i), {
       target: { value: 'test@example.com' },
     });
+    expect(screen.getByText('Email')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: /Send reset link/i }));
 
     await waitFor(() =>

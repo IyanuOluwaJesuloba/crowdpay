@@ -21,7 +21,7 @@ CREATE TABLE users (
   kyc_status              kyc_status NOT NULL DEFAULT 'unverified',
   kyc_provider_reference  TEXT,
   kyc_completed_at        TIMESTAMPTZ,
-  is_admin                BOOLEAN DEFAULT FALSE,
+  is_admin                BOOLEAN NOT NULL DEFAULT FALSE,
   totp_secret             TEXT,
   totp_enabled            BOOLEAN DEFAULT FALSE,
   backup_codes            TEXT[],
@@ -45,6 +45,9 @@ CREATE TABLE campaigns (
                         'technology', 'community', 'arts', 'education',
                         'environment', 'health', 'business', 'open_source', 'other'
                       )),
+  refund_initiated_at TIMESTAMPTZ,
+  refund_tx_hash      TEXT,
+  refund_xdr          TEXT,
   min_contribution    NUMERIC(20, 7) CHECK (min_contribution > 0),
   max_contribution    NUMERIC(20, 7) CHECK (max_contribution > 0),
   max_per_user        NUMERIC(20, 7) CHECK (max_per_user > 0),
@@ -115,7 +118,7 @@ CREATE TABLE contributions (
   tx_hash             TEXT UNIQUE NOT NULL,  -- deduplicate by Stellar transaction hash
   display_name        VARCHAR(50),
   refunded            BOOLEAN NOT NULL DEFAULT FALSE,
-  refund_status       TEXT CHECK (refund_status IN ('partial', 'full')),
+  refund_status       TEXT DEFAULT 'none' CHECK (refund_status IN ('none', 'partial', 'full')),
   platform_fee_amount NUMERIC(20, 7),
   ip_address          TEXT,
   device_fingerprint  TEXT,   -- salted HMAC of client device fingerprint (never raw)
@@ -313,6 +316,7 @@ CREATE TABLE webhook_deliveries (
   last_error            TEXT,
   next_retry_at         TIMESTAMPTZ,
   delivered_at          TIMESTAMPTZ,
+  latency_ms            INT,
   created_at            TIMESTAMPTZ DEFAULT NOW(),
   updated_at            TIMESTAMPTZ DEFAULT NOW()
 );
@@ -395,6 +399,8 @@ ALTER TABLE withdrawal_requests
   ADD COLUMN milestone_id UUID REFERENCES milestones(id);
 
 CREATE INDEX withdrawal_requests_milestone_idx ON withdrawal_requests (milestone_id);
+CREATE INDEX withdrawal_requests_requested_by_created_idx
+  ON withdrawal_requests (requested_by, created_at DESC);
 
 CREATE TABLE anchor_deposits (
   id                          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -667,3 +673,48 @@ CREATE TABLE IF NOT EXISTS subscription_balances (
 CREATE UNIQUE INDEX IF NOT EXISTS subscriptions_actor_idempotency_idx
   ON subscriptions (idempotency_actor_id, idempotency_key)
   WHERE idempotency_actor_id IS NOT NULL AND idempotency_key IS NOT NULL;
+
+-- Campaign data room with role-based access (#1109)
+CREATE TABLE IF NOT EXISTS campaign_data_room_files (
+  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  campaign_id       UUID NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  uploaded_by       UUID REFERENCES users(id) ON DELETE SET NULL,
+  name              TEXT NOT NULL,
+  original_filename TEXT NOT NULL,
+  file_url          TEXT NOT NULL,
+  file_size         BIGINT NOT NULL DEFAULT 0,
+  mime_type         TEXT NOT NULL,
+  file_hash         TEXT,
+  category          TEXT NOT NULL DEFAULT 'other'
+                    CHECK (category IN ('pitch_deck', 'financials', 'legal', 'technical', 'diligence', 'governance', 'other')),
+  access_level      TEXT NOT NULL DEFAULT 'backer'
+                    CHECK (access_level IN ('public', 'backer', 'viewer', 'editor', 'manager', 'owner')),
+  description       TEXT,
+  status            TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active', 'archived', 'deleted')),
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_campaign_data_room_files_campaign
+  ON campaign_data_room_files (campaign_id, status, access_level);
+
+CREATE INDEX IF NOT EXISTS idx_campaign_data_room_files_category
+  ON campaign_data_room_files (campaign_id, category);
+
+CREATE TABLE IF NOT EXISTS campaign_data_room_access_logs (
+  id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  file_id           UUID NOT NULL REFERENCES campaign_data_room_files(id) ON DELETE CASCADE,
+  campaign_id       UUID NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  user_id           UUID REFERENCES users(id) ON DELETE SET NULL,
+  action            TEXT NOT NULL CHECK (action IN ('view', 'download', 'upload', 'update', 'delete')),
+  ip_address        TEXT,
+  user_agent        TEXT,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_campaign_data_room_logs_campaign
+  ON campaign_data_room_access_logs (campaign_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_campaign_data_room_logs_file
+  ON campaign_data_room_access_logs (file_id, created_at DESC);

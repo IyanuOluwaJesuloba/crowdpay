@@ -227,4 +227,68 @@ describe('CampaignEmbed', () => {
 
     expect(await screen.findByText('Test Campaign')).toBeInTheDocument();
   });
+
+  describe('funding percentage fallback', () => {
+    const renderWith = async (overrides) => {
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ ...WIDGET_DATA, ...overrides }),
+      });
+      window.history.pushState({}, '', '/embed/campaigns/123');
+      render(<CampaignEmbed />);
+      await screen.findByText('Test Campaign');
+      return screen.getByRole('progressbar');
+    };
+
+    it('derives a percentage from raised and target when the API omits it', async () => {
+      const { progress_percentage: _omitted, ...rest } = WIDGET_DATA;
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve(rest),
+      });
+      window.history.pushState({}, '', '/embed/campaigns/123');
+      render(<CampaignEmbed />);
+      await screen.findByText('Test Campaign');
+
+      expect(screen.getByText('50%')).toBeInTheDocument();
+      const bar = screen.getByRole('progressbar');
+      expect(bar).toHaveAttribute('aria-valuenow', '50');
+      expect(bar).toHaveAttribute('aria-valuetext', '50% funded');
+    });
+
+    it('treats a null percentage as missing', async () => {
+      const bar = await renderWith({ progress_percentage: null });
+
+      expect(screen.getByText('50%')).toBeInTheDocument();
+      expect(bar).toHaveAttribute('aria-valuenow', '50');
+    });
+
+    it('keeps an explicit zero from the API', async () => {
+      const bar = await renderWith({ progress_percentage: 0 });
+
+      expect(screen.getByText('0%')).toBeInTheDocument();
+      expect(bar).toHaveAttribute('aria-valuenow', '0');
+    });
+
+    it('shows zero when there is no target', async () => {
+      const bar = await renderWith({ progress_percentage: undefined, target_amount: 0 });
+
+      expect(screen.getByText('0%')).toBeInTheDocument();
+      expect(bar).toHaveAttribute('aria-valuenow', '0');
+    });
+
+    it('clamps the accessible value of an overfunded campaign to the declared range', async () => {
+      const bar = await renderWith({
+        progress_percentage: undefined,
+        raised_amount: 15000,
+        target_amount: 10000,
+      });
+
+      expect(screen.getByText('150%')).toBeInTheDocument();
+      expect(bar).toHaveAttribute('aria-valuemax', '100');
+      expect(bar).toHaveAttribute('aria-valuenow', '100');
+      expect(bar).toHaveAttribute('aria-valuetext', '150% funded');
+      expect(bar.firstChild).toHaveStyle({ width: '100%' });
+    });
+  });
 });

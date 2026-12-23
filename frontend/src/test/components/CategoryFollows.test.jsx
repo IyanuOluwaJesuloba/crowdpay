@@ -83,15 +83,28 @@ describe('CategoryFollows', () => {
   });
 
   it('shows failure with retry when the list cannot load', async () => {
-    api.getCategories.mockImplementation(() => {
-      throw new Error('offline');
-    });
+    api.getCategories.mockRejectedValue(new Error('offline'));
     api.getCategoryFollows.mockResolvedValue([]);
 
     renderWithProviders(<CategoryFollows />);
 
     expect(await screen.findByText('offline')).toBeInTheDocument();
     expect(screen.getByText(/No categories are available/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Try again/i })).toBeInTheDocument();
+  });
+
+  it('retains the category catalogue on personal fetch failure, shows follow status unavailable and offers retry', async () => {
+    api.getCategories.mockResolvedValue([
+      { category: 'arts', follower_count: 2, active_campaigns: 5 },
+      { category: 'technology', follower_count: 0, active_campaigns: 1 },
+    ]);
+    api.getCategoryFollows.mockRejectedValue(new Error('Personal read outage'));
+
+    renderWithProviders(<CategoryFollows />);
+
+    expect(await screen.findByText('Arts')).toBeInTheDocument();
+    expect(screen.getByText('Technology')).toBeInTheDocument();
+    expect(screen.getByText('Personal read outage')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Try again/i })).toBeInTheDocument();
   });
 });

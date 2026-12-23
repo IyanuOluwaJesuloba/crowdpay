@@ -18,9 +18,28 @@ function statusMeta(status) {
   return MILESTONE_STATUS_META[status] || MILESTONE_STATUS_META.pending;
 }
 
+function summaryCount(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function releasedMilestoneCount(milestones, summary) {
+  const fromSummary = summaryCount(summary?.released);
+  if (fromSummary !== null) return fromSummary;
+  return milestones.filter((milestone) => milestone.status === 'released').length;
+}
+
+function totalMilestoneCount(milestones, summary) {
+  const fromSummary = summaryCount(summary?.total);
+  if (fromSummary !== null) return fromSummary;
+  return milestones.length;
+}
+
 export default function MilestoneProgressBar({ milestones, summary, size = 'medium' }) {
   const resolvedSize = normalizeWidgetSize(size);
   if (resolvedSize === 'small' || !milestones?.length) return null;
+
+  const releasedCount = releasedMilestoneCount(milestones, summary);
+  const totalCount = totalMilestoneCount(milestones, summary);
 
   const totalPercentage = milestones.reduce(
     (total, milestone) => total + (Number(milestone.release_percentage) || 0),
@@ -42,14 +61,14 @@ export default function MilestoneProgressBar({ milestones, summary, size = 'medi
       >
         <span style={{ fontWeight: 700 }}>Milestones</span>
         <span>
-          {summary?.released ?? 0} of {summary?.total ?? milestones.length} released
+          {releasedCount} of {totalCount} released
         </span>
       </div>
 
       <div
         style={{ display: 'flex', gap: '2px', height: '8px' }}
         role="img"
-        aria-label={`${summary?.released ?? 0} of ${summary?.total ?? milestones.length} milestones released`}
+        aria-label={`${releasedCount} of ${totalCount} milestones released`}
       >
         {milestones.map((milestone) => {
           const share = totalPercentage

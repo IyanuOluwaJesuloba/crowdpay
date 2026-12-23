@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
@@ -9,24 +9,46 @@ export default function ReadingList() {
   const { t } = useTranslation();
   const [campaigns, setCampaigns] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
+  const [removingIds, setRemovingIds] = useState(() => new Set());
+  // Ref mirrors the state so a second activation before re-render is still caught.
+  const removingIdsRef = useRef(new Set());
 
-  useEffect(() => {
-    api
+  const loadFavorites = useCallback(() => {
+    setLoading(true);
+    setLoadError(false);
+    return api
       .getFavorites()
-      .then((res) => setCampaigns(res.data || []))
-      .catch(() => toast('Failed to load reading list', 'error'))
+      .then((res) => {
+        setCampaigns(res.data || []);
+        setLoadError(false);
+      })
+      .catch(() => {
+        setLoadError(true);
+        toast('Failed to load reading list', 'error');
+      })
       .finally(() => setLoading(false));
   }, [toast]);
 
+  useEffect(() => {
+    loadFavorites();
+  }, [loadFavorites]);
+
   const handleRemove = async (campaignId) => {
+    if (removingIdsRef.current.has(campaignId)) return;
+    removingIdsRef.current.add(campaignId);
+    setRemovingIds(new Set(removingIdsRef.current));
     try {
       await api.removeFavorite(campaignId);
       setCampaigns((prev) => prev.filter((c) => c.id !== campaignId));
       toast('Removed from reading list', 'info');
     } catch {
       toast('Failed to remove', 'error');
+    } finally {
+      removingIdsRef.current.delete(campaignId);
+      setRemovingIds(new Set(removingIdsRef.current));
     }
   };
 
@@ -38,6 +60,12 @@ export default function ReadingList() {
     const matchFilter = filter === 'all' || c.status === filter;
     return matchSearch && matchFilter;
   });
+  const filtersActive = search !== '' || filter !== 'all';
+
+  const clearFilters = () => {
+    setSearch('');
+    setFilter('all');
+  };
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-8">
@@ -59,14 +87,22 @@ export default function ReadingList() {
 
       {/* Search and filter */}
       <div className="flex flex-wrap gap-3 mb-6">
+        <label htmlFor="reading-list-search" className="sr-only">
+          {t('readingList.searchLabel')}
+        </label>
         <input
+          id="reading-list-search"
           type="text"
           placeholder={t('readingList.searchPlaceholder')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="flex-1 min-w-[200px] px-3 py-2 border rounded-lg text-sm"
         />
+        <label htmlFor="reading-list-status" className="sr-only">
+          {t('readingList.statusLabel')}
+        </label>
         <select
+          id="reading-list-status"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           className="px-3 py-2 border rounded-lg text-sm"
@@ -79,11 +115,43 @@ export default function ReadingList() {
         </select>
       </div>
 
+      {!loading && !loadError && campaigns.length > 0 && filtersActive && (
+        <p className="text-sm text-gray-500 mb-4" role="status" aria-live="polite">
+          {t('readingList.matchCount', { count: filtered.length, total: campaigns.length })}
+        </p>
+      )}
+
       {loading ? (
         <div className="text-center py-12 text-gray-400">{t('common.loading')}</div>
+      ) : loadError ? (
+        <div
+          role="alert"
+          className="text-center py-12 bg-red-50 border border-red-200 rounded-lg px-4"
+        >
+          <p className="text-red-700 font-medium mb-3">{t('readingList.loadError')}</p>
+          <button
+            type="button"
+            onClick={loadFavorites}
+            className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 text-sm font-medium"
+          >
+            {t('readingList.retry')}
+          </button>
+        </div>
+      ) : filtered.length === 0 && campaigns.length > 0 ? (
+        <div className="text-center py-12 text-gray-400">
+          {t('readingList.noMatches')}
+          <br />
+          <button
+            type="button"
+            onClick={clearFilters}
+            className="text-indigo-600 hover:text-indigo-800 text-sm font-medium mt-2 inline-block"
+          >
+            {t('common.clearFilters')}
+          </button>
+        </div>
       ) : filtered.length === 0 ? (
         <div className="text-center py-12 text-gray-400">
-          {search ? t('readingList.noMatches') : t('readingList.empty')}
+          {t('readingList.empty')}
           <br />
           <Link
             to="/discover"
@@ -111,11 +179,14 @@ export default function ReadingList() {
                     )}
                   </Link>
                   <button
+                    type="button"
                     onClick={() => handleRemove(camp.id)}
-                    className="shrink-0 px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded"
+                    disabled={removingIds.has(camp.id)}
+                    aria-busy={removingIds.has(camp.id)}
+                    className="shrink-0 px-2 py-1 text-xs text-red-600 hover:bg-red-50 rounded disabled:opacity-50 disabled:cursor-not-allowed"
                     title={t('readingList.removeFromList')}
                   >
-                    ✕
+                    {removingIds.has(camp.id) ? '…' : '✕'}
                   </button>
                 </div>
 

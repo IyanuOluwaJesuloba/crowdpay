@@ -337,6 +337,11 @@
   },
   "campaign": {
     "backHome": "Back home",
+    "cloneCampaign": "Clone campaign",
+    "cloning": "Cloning…",
+    "cloneFailed": "Could not clone this campaign.",
+    "cloneFailedFallback": "Failed to fetch campaign clone data.",
+    "retryClone": "Try cloning again",
     "createdBanner": "Campaign is live.",
     "createdBannerBody": "Share the link - contributors can fund in XLM or USDC when conversion paths are available.",
     "coverUploadFailed": "Cover image upload failed:",
@@ -543,6 +548,12 @@
     "loadingCampaigns": "Loading your campaigns...",
     "noCreatedCampaigns": "You have not created any campaigns.",
     "noCreatedCampaignsHint": "Start a campaign or view your backing history in My Contributions.",
+    "overviewLoadFallback": "Please try again.",
+    "campaignsLoadFallback": "Please try again.",
+    "overviewLoadError": "Could not load the dashboard overview: {{error}}",
+    "campaignsLoadError": "Could not load your campaigns: {{error}}",
+    "retryOverview": "Retry dashboard overview",
+    "retryCampaigns": "Retry campaigns",
     "loadingReferrals": "Loading referral data...",
     "noReferralActivity": "No referral activity yet.",
     "noReferralCampaigns": "No campaigns yet.",
@@ -622,7 +633,14 @@
     "success": "Password reset successfully! Redirecting to login...",
     "invalidLink": "Invalid link",
     "invalidLinkDescription": "This password reset link is invalid or missing a token.",
-    "requestNewLink": "Request a new link"
+    "requestNewLink": "Request a new link",
+    "errors": {
+      "mismatch": "Passwords do not match",
+      "minLength": "Password must be at least 8 characters long",
+      "lowercase": "Password must include a lowercase letter",
+      "uppercase": "Password must include an uppercase letter",
+      "number": "Password must include a number"
+    }
   },
   "opsCenter": {
     "apiKeyPlaceholder": "Enter key (e.g. ops_secret_dev_key)"
@@ -703,18 +721,33 @@
     "charactersLeft": "characters left",
     "sent": "Thank-you message sent!"
   },
+  "notFound": {
+    "heading": "Page not found",
+    "description": "The page you're looking for doesn't exist or has been moved.",
+    "suggestionsTitle": "You might be looking for:",
+    "home": "Home",
+    "createCampaign": "Create a campaign",
+    "dashboard": "Dashboard",
+    "goBack": "← Go back",
+    "backHome": "Back to home"
+  },
   "readingList": {
     "title": "Reading List",
     "campaign": "campaign",
     "campaigns": "campaigns",
     "discoverCampaigns": "Discover Campaigns",
+    "searchLabel": "Search saved campaigns",
     "searchPlaceholder": "Search saved campaigns...",
+    "statusLabel": "Campaign status",
     "allStatus": "All status",
     "statusInProgress": "In Progress",
     "statusCompleted": "Completed",
     "empty": "Your reading list is empty.",
-    "noMatches": "No campaigns match your search.",
+    "noMatches": "No campaigns match your filters.",
+    "matchCount": "Showing {{count}} of {{total}} saved campaigns",
     "browseCampaigns": "Browse campaigns to save them",
+    "loadError": "Failed to load reading list.",
+    "retry": "Try again",
     "raised": "raised",
     "removeFromList": "Remove from reading list",
     "view": "View →"
@@ -735,6 +768,8 @@
     "adding": "Adding…",
     "noneAvailable": "None of your other campaigns are available to add.",
     "loadingYours": "Loading your campaigns…",
+    "candidatesLoadError": "Could not load your campaigns.",
+    "retry": "Retry",
     "addError": "Could not add the team member.",
     "removeError": "Could not remove the team member."
   },
@@ -769,6 +804,7 @@
     "subtitle": "Set this once for this campaign. Anything you switch off here is muted here only — your other campaigns keep notifying you as usual.",
     "loading": "Loading your preferences…",
     "loadError": "Could not load your communication preferences.",
+    "retry": "Retry",
     "saveError": "Could not save that preference.",
     "reset": "Reset to default",
     "resetting": "Resetting…",
@@ -844,5 +880,42 @@
       "open": "Published",
       "closed": "Closed"
     }
+  },
+  "taxReceipts": {
+    "title": "Tax receipts",
+    "description": "Download contribution receipts for your records.",
+    "downloadAll": "Download all PDFs",
+    "downloadOne": "Download PDF",
+    "preparing": "Preparing...",
+    "loading": "Loading receipts...",
+    "empty": "No contribution receipts are available yet.",
+    "browseCampaigns": "Browse campaigns",
+    "viewTransaction": "View transaction",
+    "loadError": "Could not load tax receipts",
+    "downloadAllError": "Could not download receipts",
+    "downloadOneError": "Could not download receipt",
+    "status": {
+      "active": "Active",
+      "funded": "Funded",
+      "in_progress": "In progress",
+      "completed": "Completed",
+      "closed": "Closed",
+      "withdrawn": "Withdrawn",
+      "failed": "Failed",
+      "refunded": "Refunded",
+      "draft": "Draft",
+      "disputed": "Dispute in progress",
+      "unknown": "Status unavailable"
+    }
+  },
+  "creatorCampaignAnalytics": {
+    "exportRateLimitTitle": "Export limit reached.",
+    "exportRateLimitGuidance": "Too many download requests were made recently. Wait a while before trying again—your analytics charts remain available.",
+    "exportFailed": "Export failed. Please try again.",
+    "reportDownloadFailed": "Report download failed. Please try again."
+  },
+  "impactReport": {
+    "publishedOn": "Published on {{date}}",
+    "achievedOn": "Achieved on {{date}}"
   }
 }

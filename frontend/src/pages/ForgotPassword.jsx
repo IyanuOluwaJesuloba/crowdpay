@@ -53,7 +53,10 @@ export default function ForgotPassword() {
           onSubmit={handleSubmit}
           style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}
         >
-          <label htmlFor="forgot-email" className="sr-only">
+          <label
+            htmlFor="forgot-email"
+            style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}
+          >
             {t('login.email')}
           </label>
           <input

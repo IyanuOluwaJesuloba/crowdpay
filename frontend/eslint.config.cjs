@@ -53,6 +53,7 @@ module.exports = [
         Promise: 'readonly',
         FormData: 'readonly',
         FileReader: 'readonly',
+        File: 'readonly',
         Blob: 'readonly',
         AbortController: 'readonly',
         EventSource: 'readonly',

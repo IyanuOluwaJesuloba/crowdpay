@@ -100,11 +100,13 @@ function TeamMemberCard({ member, onRemove, canManage }) {
  * backed by `GET /api/campaigns/mine` to attach other campaigns of theirs as
  * team members, and per-member remove buttons wired to the DELETE endpoint.
  */
+// @ts-ignore
 export default function TeamCampaignsSection({ campaignId, canManage }) {
   const { t } = useTranslation();
   const [team, setTeam] = useState(null);
   const [teamError, setTeamError] = useState('');
   const [myCampaigns, setMyCampaigns] = useState(null);
+  const [candidatesError, setCandidatesError] = useState('');
   const [addBusyId, setAddBusyId] = useState(null);
   const [actionError, setActionError] = useState('');
 
@@ -123,8 +125,10 @@ export default function TeamCampaignsSection({ campaignId, canManage }) {
     loadTeam();
   }, [campaignId, loadTeam]);
 
-  useEffect(() => {
+  const loadCandidates = useCallback(() => {
     if (!canManage || !campaignId) return;
+    setCandidatesError('');
+    setMyCampaigns(null);
     let cancelled = false;
     apiClient
       .get('/campaigns/mine', { params: { limit: 50 } })
@@ -137,11 +141,19 @@ export default function TeamCampaignsSection({ campaignId, canManage }) {
             : [];
         setMyCampaigns(items);
       })
-      .catch(() => setMyCampaigns([]));
+      .catch(() => {
+        if (cancelled) return;
+        setCandidatesError(t('teamFundraising.candidatesLoadError') || 'Failed to load campaigns');
+        setMyCampaigns([]);
+      });
     return () => {
       cancelled = true;
     };
-  }, [canManage, campaignId]);
+  }, [canManage, campaignId, t]);
+
+  useEffect(() => {
+    return loadCandidates();
+  }, [loadCandidates]);
 
   const handleAdd = async (memberCampaignId) => {
     setActionError('');
@@ -278,7 +290,28 @@ export default function TeamCampaignsSection({ campaignId, canManage }) {
               {actionError}
             </div>
           )}
-          {!addable ? (
+          {candidatesError ? (
+            <div
+              style={{
+                fontSize: '0.8rem',
+                color: 'var(--color-danger, #b00)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.5rem',
+              }}
+              data-testid="team-candidates-error"
+            >
+              <span>{candidatesError}</span>
+              <button
+                type="button"
+                onClick={loadCandidates}
+                style={{ fontSize: '0.75rem', cursor: 'pointer' }}
+                data-testid="team-candidates-retry"
+              >
+                {t('teamFundraising.retry') || 'Retry'}
+              </button>
+            </div>
+          ) : !addable ? (
             <div style={{ fontSize: '0.8rem', color: 'var(--color-text-hint)' }}>
               {t('teamFundraising.loadingYours')}
             </div>

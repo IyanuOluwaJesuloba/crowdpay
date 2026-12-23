@@ -3,26 +3,57 @@ import { Link } from 'react-router-dom';
 import { api } from '../services/api';
 
 export function BadgeChip({ badge }) {
-  const title = badge.earned_at
-    ? `${badge.description} Earned ${new Date(badge.earned_at).toLocaleDateString()}.`
-    : badge.description;
+  const earnedDate = badge.earned_at ? new Date(badge.earned_at).toLocaleDateString() : null;
 
   return (
-    <span
-      title={title}
-      style={{
-        fontSize: '0.78rem',
-        fontWeight: 600,
-        padding: '0.3rem 0.65rem',
-        borderRadius: '99px',
-        border: '1px solid var(--color-border-lighter)',
-        color: badge.earned ? 'var(--color-accent)' : 'var(--color-text-hint)',
-        background: badge.earned ? 'var(--color-accent-bg, rgba(99,102,241,0.1))' : 'transparent',
-        opacity: badge.earned ? 1 : 0.5,
-      }}
-    >
-      {badge.label}
-    </span>
+    <details style={{ position: 'relative' }}>
+      <summary
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '0.4rem',
+          cursor: 'pointer',
+          listStylePosition: 'inside',
+          fontSize: '0.78rem',
+          fontWeight: 600,
+          padding: '0.3rem 0.65rem',
+          borderRadius: '99px',
+          border: '1px solid var(--color-border-lighter)',
+          color: badge.earned ? 'var(--color-accent)' : 'var(--color-text-hint)',
+          background: badge.earned ? 'var(--color-accent-bg, rgba(99,102,241,0.1))' : 'transparent',
+        }}
+      >
+        <span>{badge.label}</span>
+        <span>{badge.earned ? 'Earned' : 'Not earned'}</span>
+      </summary>
+      <div
+        style={{
+          position: 'absolute',
+          zIndex: 1,
+          top: '100%',
+          left: 0,
+          width: 'max-content',
+          maxWidth: 'min(18rem, 80vw)',
+          marginTop: '0.35rem',
+          padding: '0.75rem',
+          border: '1px solid var(--color-border-lighter)',
+          borderRadius: '0.5rem',
+          background: 'var(--color-surface, white)',
+          color: 'var(--color-text, #111827)',
+          boxShadow: '0 4px 12px rgba(0, 0, 0, 0.12)',
+          fontSize: '0.8rem',
+        }}
+      >
+        <p>{badge.description}</p>
+        <p style={{ marginTop: '0.35rem' }}>
+          {badge.earned
+            ? earnedDate
+              ? `Earned on ${earnedDate}`
+              : 'Earned date unavailable'
+            : 'Not earned yet'}
+        </p>
+      </div>
+    </details>
   );
 }
 

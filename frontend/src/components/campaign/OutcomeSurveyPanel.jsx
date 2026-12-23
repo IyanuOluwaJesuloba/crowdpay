@@ -105,8 +105,24 @@ export default function OutcomeSurveyPanel({ campaignId, canRespond = true }) {
     setSubmitting(true);
     setSubmitError('');
     try {
-      await api.submitOutcomeSurveyResponse(campaignId, answers);
+      const result = await api.submitOutcomeSurveyResponse(campaignId, answers);
       setSubmitted(true);
+      if (typeof result?.response_count === 'number') {
+        setPayload((prev) => (prev ? { ...prev, response_count: result.response_count } : prev));
+      } else {
+        void api
+          .getOutcomeSurvey(campaignId)
+          .then((refreshed) => {
+            if (typeof refreshed?.response_count === 'number') {
+              setPayload((prev) =>
+                prev ? { ...prev, response_count: refreshed.response_count } : refreshed
+              );
+            }
+          })
+          .catch(() => {
+            // Keep the completion state even if the public count cannot be refreshed.
+          });
+      }
     } catch (err) {
       setSubmitError(err.message || t('outcomeSurvey.submitError'));
     } finally {

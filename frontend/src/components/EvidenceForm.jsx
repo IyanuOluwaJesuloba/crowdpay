@@ -1,22 +1,53 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
+
+let nextUrlRowId = 1;
+
+function createUrlRow(value = '') {
+  const id = nextUrlRowId;
+  nextUrlRowId += 1;
+  return { id, value };
+}
 
 export default function EvidenceForm({ disputeId, onSubmitted, onClose }) {
   const [text, setText] = useState('');
-  const [urls, setUrls] = useState(['']);
+  const [urls, setUrls] = useState(() => [createUrlRow()]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const inputRefs = useRef(new Map());
+  const addButtonRef = useRef(null);
+  const pendingFocusId = useRef(null);
 
-  function updateUrl(index, value) {
-    setUrls((prev) => prev.map((u, i) => (i === index ? value : u)));
+  useEffect(() => {
+    const target = pendingFocusId.current;
+    if (target === null) return;
+    pendingFocusId.current = null;
+    if (target === 'add') {
+      addButtonRef.current?.focus();
+      return;
+    }
+    inputRefs.current.get(target)?.focus();
+  }, [urls]);
+
+  function updateUrl(id, value) {
+    setUrls((prev) => prev.map((row) => (row.id === id ? { ...row, value } : row)));
   }
 
   function addUrlField() {
-    setUrls((prev) => [...prev, '']);
+    const row = createUrlRow();
+    pendingFocusId.current = row.id;
+    setUrls((prev) => [...prev, row]);
   }
 
-  function removeUrlField(index) {
-    setUrls((prev) => prev.filter((_, i) => i !== index));
+  function removeUrlField(id) {
+    setUrls((prev) => {
+      const index = prev.findIndex((row) => row.id === id);
+      const next = prev.filter((row) => row.id !== id);
+      const remaining = next.length ? next : [createUrlRow()];
+      const adjacent = remaining[index] || remaining[index - 1];
+      pendingFocusId.current = adjacent ? adjacent.id : 'add';
+      return remaining;
+    });
   }
 
   async function handleSubmit(e) {
@@ -30,10 +61,10 @@ export default function EvidenceForm({ disputeId, onSubmitted, onClose }) {
     try {
       await api.submitDisputeEvidence(disputeId, {
         text: text.trim(),
-        attachmentUrls: urls.map((u) => u.trim()).filter(Boolean),
+        attachmentUrls: urls.map((row) => row.value.trim()).filter(Boolean),
       });
       setText('');
-      setUrls(['']);
+      setUrls([createUrlRow()]);
       onSubmitted?.();
       onClose?.();
     } catch (err) {
@@ -60,25 +91,43 @@ export default function EvidenceForm({ disputeId, onSubmitted, onClose }) {
         />
       </div>
 
-      <div>
-        <label style={labelStyle}>Attachment links (optional)</label>
-        {urls.map((url, i) => (
-          <div key={i} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.4rem' }}>
-            <input
-              type="url"
-              value={url}
-              onChange={(e) => updateUrl(i, e.target.value)}
-              placeholder="https://..."
-              style={{ flex: 1 }}
-            />
-            {urls.length > 1 && (
-              <button type="button" className="btn-secondary" onClick={() => removeUrlField(i)}>
-                Remove
-              </button>
-            )}
-          </div>
-        ))}
+      <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
+        <legend style={labelStyle}>Attachment links (optional)</legend>
+        {urls.map((row, i) => {
+          const inputId = `evidence-attachment-url-${row.id}`;
+          return (
+            <div key={row.id} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.4rem' }}>
+              <label htmlFor={inputId} style={visuallyHiddenStyle}>
+                Attachment URL {i + 1}
+              </label>
+              <input
+                id={inputId}
+                name={`attachmentUrls[${i}]`}
+                ref={(node) => {
+                  if (node) inputRefs.current.set(row.id, node);
+                  else inputRefs.current.delete(row.id);
+                }}
+                type="url"
+                value={row.value}
+                onChange={(e) => updateUrl(row.id, e.target.value)}
+                placeholder="https://..."
+                style={{ flex: 1 }}
+              />
+              {urls.length > 1 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => removeUrlField(row.id)}
+                  aria-label={`Remove attachment URL ${i + 1}`}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          );
+        })}
         <button
+          ref={addButtonRef}
           type="button"
           className="btn-secondary"
           onClick={addUrlField}
@@ -86,7 +135,7 @@ export default function EvidenceForm({ disputeId, onSubmitted, onClose }) {
         >
           + Add URL
         </button>
-      </div>
+      </fieldset>
 
       {error && (
         <p className="alert alert--error" role="alert">
@@ -113,4 +162,16 @@ const labelStyle = {
   fontWeight: 600,
   fontSize: '0.9rem',
   marginBottom: '0.35rem',
+};
+
+const visuallyHiddenStyle = {
+  position: 'absolute',
+  width: '1px',
+  height: '1px',
+  padding: 0,
+  margin: '-1px',
+  overflow: 'hidden',
+  clip: 'rect(0, 0, 0, 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
 };

@@ -1,5 +1,10 @@
 import '@testing-library/jest-dom/vitest';
-import { vi } from 'vitest';
+import { cleanup } from '@testing-library/react';
+import { vi, afterEach } from 'vitest';
+
+afterEach(() => {
+  cleanup();
+});
 
 // Provide a simple in‑memory localStorage mock for test environment
 if (typeof global.localStorage === 'undefined') {

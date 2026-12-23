@@ -80,6 +80,7 @@ export default function NotificationSettings() {
   const [searchParams] = useSearchParams();
 
   const [loading, setLoading] = useState(true);
+  const [unsubscribeError, setUnsubscribeError] = useState('');
   const [prefs, setPrefs] = useState({
     campaign_updates: true,
     refunds: true,
@@ -92,6 +93,8 @@ export default function NotificationSettings() {
   // campaigns the caller actually muted something for.
   const [campaignOverrides, setCampaignOverrides] = useState([]);
   const [overridesLoading, setOverridesLoading] = useState(true);
+  const [overridesLoadFailed, setOverridesLoadFailed] = useState(false);
+  const [overridesRetryCount, setOverridesRetryCount] = useState(0);
   const [resetting, setResetting] = useState(false);
 
   const loadPreferences = useCallback(async () => {
@@ -122,9 +125,13 @@ export default function NotificationSettings() {
           loadPreferences(); // reload to show new state
         })
         .catch((err) => {
-          toast(err.response?.data?.error || err.message || 'Failed to unsubscribe', 'error');
+          const message = err.response?.data?.error || err.message || 'Failed to unsubscribe';
+          setUnsubscribeError(message);
+          toast(message, 'error');
+          loadPreferences();
         });
     } else {
+      setUnsubscribeError('');
       loadPreferences();
     }
   }, [loadPreferences, searchParams, toast]);
@@ -144,13 +151,15 @@ export default function NotificationSettings() {
   // switches, so they load (and fail) independently of `prefs`.
   useEffect(() => {
     let active = true;
+    setOverridesLoadFailed(false);
+    setOverridesLoading(true);
     api
       .getMyCommunicationPreferences()
       .then((data) => {
         if (active) setCampaignOverrides(data?.campaigns || []);
       })
       .catch(() => {
-        if (active) setCampaignOverrides([]);
+        if (active) setOverridesLoadFailed(true);
       })
       .finally(() => {
         if (active) setOverridesLoading(false);
@@ -158,7 +167,7 @@ export default function NotificationSettings() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [overridesRetryCount]);
 
   const handleResetCampaignOverrides = async () => {
     setResetting(true);
@@ -270,15 +279,34 @@ export default function NotificationSettings() {
         Control how and when you receive notifications from CrowdPay.
       </p>
 
+      {unsubscribeError && (
+        <div className="alert alert--error" role="alert" style={{ marginBottom: '1.5rem' }}>
+          <p>{unsubscribeError}</p>
+          <Link to="/settings/notifications">Open notification preferences</Link>
+        </div>
+      )}
+
       <SectionCard title="Quick Settings" description="Quickly set your email preferences.">
         <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem' }}>
-          <button className="btn-secondary" onClick={() => handleQuickSetting('everything')}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => handleQuickSetting('everything')}
+          >
             Email me everything
           </button>
-          <button className="btn-secondary" onClick={() => handleQuickSetting('important')}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => handleQuickSetting('important')}
+          >
             Important only
           </button>
-          <button className="btn-secondary" onClick={() => handleQuickSetting('nothing')}>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => handleQuickSetting('nothing')}
+          >
             Email me nothing
           </button>
         </div>
@@ -332,6 +360,19 @@ export default function NotificationSettings() {
           <p role="status" style={{ color: 'var(--color-text-hint)' }}>
             {t('communicationPreferences.loading')}
           </p>
+        ) : overridesLoadFailed ? (
+          <div role="alert">
+            <p style={{ color: 'var(--color-status-error)' }}>
+              {t('communicationPreferences.loadError')}
+            </p>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setOverridesRetryCount((count) => count + 1)}
+            >
+              {t('communicationPreferences.retry')}
+            </button>
+          </div>
         ) : campaignOverrides.length === 0 ? (
           <p style={{ color: 'var(--color-text-hint)' }}>
             {t('communicationPreferences.noOverrides')}

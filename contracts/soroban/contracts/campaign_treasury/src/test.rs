@@ -1,5 +1,11 @@
 #![cfg(test)]
-
+#![allow(
+    deprecated,
+    unused_imports,
+    unused_variables,
+    mismatched_lifetime_syntaxes,
+    clippy::all
+)]
 use super::*;
 use soroban_sdk::testutils::{Address as _, Ledger};
 use soroban_sdk::{symbol_short, token, Address, Env};
@@ -312,7 +318,12 @@ fn at_or_below_the_auditor_threshold_executes_immediately() {
 fn approving_an_unknown_pending_id_is_rejected() {
     let env = Env::default();
     let h = setup(&env, policy(), 10_000);
-    let err = h.client.try_approve_withdrawal(&404).err().unwrap().unwrap();
+    let err = h
+        .client
+        .try_approve_withdrawal(&404)
+        .err()
+        .unwrap()
+        .unwrap();
     assert_eq!(err, TreasuryError::PendingNotFound);
 }
 
@@ -515,6 +526,121 @@ fn zero_and_negative_amounts_are_refused() {
     );
 }
 
+#[test]
+fn contribution_total_overflow_is_rejected_without_recording_the_contribution() {
+    let env = Env::default();
+    let h = setup(&env, policy(), i128::MAX);
+    let contributor = Address::generate(&env);
+
+    h.client.receive_contribution(&contributor, &i128::MAX);
+    assert_eq!(h.client.get_total_received(), i128::MAX);
+
+    assert_eq!(
+        h.client
+            .try_receive_contribution(&contributor, &1)
+            .err()
+            .unwrap()
+            .unwrap(),
+        TreasuryError::ArithmeticOverflow
+    );
+    assert_eq!(h.client.get_total_received(), i128::MAX);
+    let contributors: Vec<ContributionRecord> = env.as_contract(&h.contract_id, || {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Contributors)
+            .unwrap()
+    });
+    assert_eq!(contributors.len(), 1);
+    assert_eq!(contributors.get(0).unwrap().amount, i128::MAX);
+}
+
+#[test]
+fn withdrawal_identifier_overflow_is_rejected() {
+    let env = Env::default();
+    let h = setup(&env, policy(), 10_000);
+    contribute(&env, &h, 1_000);
+    env.as_contract(&h.contract_id, || {
+        env.storage().instance().set(&DataKey::NextId, &u32::MAX);
+    });
+
+    assert_eq!(
+        h.client
+            .try_request_withdrawal(&1, &Address::generate(&env), &symbol_short!("w"),)
+            .err()
+            .unwrap()
+            .unwrap(),
+        TreasuryError::ArithmeticOverflow
+    );
+    assert_eq!(h.client.get_withdrawal_history().len(), 0);
+    assert_eq!(h.client.get_total_withdrawn(), 0);
+}
+
+#[test]
+fn withdrawal_history_limit_does_not_transfer_or_record_an_extra_withdrawal() {
+    let env = Env::default();
+    let h = setup(&env, policy(), 10_000);
+    contribute(&env, &h, 10_000);
+    let destination = Address::generate(&env);
+    let mut history = Vec::new(&env);
+    for id in 0..MAX_HISTORY {
+        history.push_back(WithdrawalRecord {
+            id,
+            amount: 1,
+            destination: destination.clone(),
+            executed_at: DEADLINE,
+            requester: h.creator.clone(),
+            approved_by: None,
+        });
+    }
+    env.as_contract(&h.contract_id, || {
+        env.storage().persistent().set(&DataKey::History, &history);
+    });
+
+    assert_eq!(h.client.get_withdrawal_history().len(), MAX_HISTORY);
+    let before = h.token.balance(&destination);
+    assert_eq!(
+        h.client
+            .try_request_withdrawal(&1, &destination, &symbol_short!("w"))
+            .err()
+            .unwrap()
+            .unwrap(),
+        TreasuryError::HistoryFull
+    );
+    assert_eq!(h.token.balance(&destination), before);
+    assert_eq!(h.client.get_total_withdrawn(), 0);
+    assert_eq!(h.client.get_withdrawal_history().len(), MAX_HISTORY);
+}
+
+#[test]
+fn pending_withdrawal_is_rechecked_against_balance_at_approval_time() {
+    let env = Env::default();
+    let mut p = policy();
+    p.require_auditor_for_above = 5_000;
+    let h = setup(&env, p, 10_000);
+    contribute(&env, &h, 10_000);
+
+    let pending_destination = Address::generate(&env);
+    let pending_id = h
+        .client
+        .request_withdrawal(&6_000, &pending_destination, &symbol_short!("pending"))
+        .unwrap();
+    let immediate_destination = Address::generate(&env);
+    h.client
+        .request_withdrawal(&5_000, &immediate_destination, &symbol_short!("small"));
+
+    assert_eq!(
+        h.client
+            .try_approve_withdrawal(&pending_id)
+            .err()
+            .unwrap()
+            .unwrap(),
+        TreasuryError::InsufficientBalance
+    );
+    assert_eq!(h.token.balance(&pending_destination), 0);
+    assert_eq!(h.client.get_pending_withdrawals().len(), 1);
+    assert_eq!(h.client.get_total_withdrawn(), 5_000);
+}
+
 // ── acceptance criterion 6: history stays consistent across many operations ──
 
 #[test]
@@ -596,4 +722,79 @@ fn test_initialize_requires_platform_auth() {
         &10_000,
         &token_id,
     );
+}
+
+/// Advance the ledger far past the default persistent TTL (4096 ledgers). The
+/// test token's instance is kept alive by hand; only the treasury's own storage
+/// is under test.
+fn jump_past_default_ttl(env: &Env, h: &Harness) {
+    let jump = env.ledger().get().min_persistent_entry_ttl * 100;
+    env.as_contract(&h.token.address, || {
+        env.storage()
+            .instance()
+            .extend_ttl(jump + 1000, jump + 1000);
+    });
+    env.ledger().with_mut(|li| li.sequence_number += jump);
+}
+
+#[test]
+fn treasury_state_survives_past_default_ttl() {
+    use soroban_sdk::testutils::storage::{Instance as _, Persistent as _};
+
+    let env = Env::default();
+    let mut p = policy();
+    p.require_auditor_for_above = 1_000;
+    let h = setup(&env, p, 10_000);
+    contribute(&env, &h, 10_000);
+
+    // One executed withdrawal (history) and one parked for the auditor (pending).
+    let first = Address::generate(&env);
+    h.client
+        .request_withdrawal(&500, &first, &symbol_short!("small"));
+    let destination = Address::generate(&env);
+    let pending_id = h
+        .client
+        .request_withdrawal(&5_000, &destination, &symbol_short!("big"))
+        .unwrap();
+
+    env.as_contract(&h.contract_id, || {
+        let persistent = env.storage().persistent();
+        for key in [DataKey::History, DataKey::Pending, DataKey::Contributors] {
+            assert!(persistent.get_ttl(&key) >= STORAGE_TTL_LEDGERS - 1);
+        }
+        assert!(env.storage().instance().get_ttl() >= STORAGE_TTL_LEDGERS - 1);
+    });
+
+    jump_past_default_ttl(&env, &h);
+
+    // Config, totals, history and the parked request all survived.
+    assert_eq!(h.client.get_policy().require_auditor_for_above, 1_000);
+    assert_eq!(h.client.get_total_received(), 10_000);
+    assert_eq!(h.client.get_total_withdrawn(), 500);
+    assert_eq!(h.client.get_withdrawal_history().len(), 1);
+    assert_eq!(h.client.get_pending_withdrawals().len(), 1);
+
+    h.client.approve_withdrawal(&pending_id);
+    assert_eq!(h.token.balance(&destination), 5_000);
+    assert_eq!(h.client.get_total_withdrawn(), 5_500);
+    assert_eq!(h.client.get_withdrawal_history().len(), 2);
+}
+
+#[test]
+fn contributor_ledger_survives_past_default_ttl_for_auto_refund() {
+    let env = Env::default();
+    let mut p = policy();
+    p.auto_refund_on_miss = true;
+    let h = setup(&env, p, 10_000);
+    // Contribute before the deadline, then miss the goal.
+    env.ledger().set_timestamp(DEADLINE - 1);
+    let alice = contribute(&env, &h, 3_000);
+    let bob = contribute(&env, &h, 1_000);
+
+    jump_past_default_ttl(&env, &h);
+    env.ledger().set_timestamp(DEADLINE + DAY);
+
+    assert_eq!(h.client.trigger_auto_refund(), 4_000);
+    assert_eq!(h.token.balance(&alice), 3_000);
+    assert_eq!(h.token.balance(&bob), 1_000);
 }

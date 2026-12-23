@@ -2,220 +2,46 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { Link, useParams, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import DOMPurify from 'dompurify';
-import * as Sentry from '@sentry/react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import ContributeModal from '../components/ContributeModal';
 import RefundsSection from '../components/RefundsSection';
-import BudgetBreakdown from '../components/BudgetBreakdown';
-import TeamCampaignsSection from '../components/TeamCampaignsSection';
-import { useExchangeRate } from '../hooks/useExchangeRate';
-
-const SUPPORTED_LOCALES = [
-  { code: 'fr', label: 'French (Français)' },
-  { code: 'es', label: 'Spanish (Español)' },
-  { code: 'de', label: 'German (Deutsch)' },
-];
-
-/**
- * CampaignRequirementsNotice — shown to non-logged-in visitors when the
- * campaign has KYC or reputation requirements set.
- */
-function CampaignRequirementsNotice({ campaignId }) {
-  const [req, setReq] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .getCampaignRequirements(campaignId)
-      .then((data) => {
-        if (!cancelled) setReq(data);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [campaignId]);
-
-  if (!req) return null;
-  const attestations = req.required_attestations || [];
-  const hasRequirements = req.min_reputation_score > 0 || attestations.length > 0;
-  if (!hasRequirements) return null;
-
-  const lines = [];
-  if (attestations.length) {
-    const label = attestations[attestations.length - 1].replace('kyc_', 'KYC ');
-    lines.push(
-      `This campaign requires ${label.charAt(0).toUpperCase() + label.slice(1)} verification`
-    );
-  }
-  if (req.min_reputation_score > 0) {
-    lines.push(`Minimum reputation score: ${req.min_reputation_score}`);
-  }
-
-  return (
-    <div
-      style={{
-        padding: '0.5rem 0.75rem',
-        borderRadius: '0.4rem',
-        background: '#fffbeb',
-        border: '1px solid #fde68a',
-        fontSize: '0.8rem',
-        color: '#92400e',
-      }}
-    >
-      {lines.map((l, i) => (
-        <div key={i}>{l}</div>
-      ))}
-    </div>
-  );
-}
-
-/**
- * Shows a green "You're eligible" or red "Requirements not met" badge.
- * Fetches campaign requirements + contributor profile in parallel.
- */
-function ContributorEligibilityBadge({ user, campaignId }) {
-  const [status, setStatus] = useState(null); // null | 'loading' | 'eligible' | 'ineligible' | 'no-requirements'
-  const [missing, setMissing] = useState([]);
-  const [requirements, setRequirements] = useState(null);
-
-  useEffect(() => {
-    if (!user?.wallet_public_key || !campaignId) return;
-    let cancelled = false;
-    setStatus('loading');
-
-    Promise.all([
-      api.getCampaignRequirements(campaignId),
-      api.getContributorIdentityProfile(user.wallet_public_key),
-    ])
-      .then(([req, profile]) => {
-        if (cancelled) return;
-        setRequirements(req);
-
-        const noReq =
-          (!req.min_reputation_score || req.min_reputation_score === 0) &&
-          (!req.required_attestations || req.required_attestations.length === 0);
-
-        if (noReq) {
-          setStatus('no-requirements');
-          return;
-        }
-
-        const gaps = [];
-
-        if (req.min_reputation_score > 0 && profile.reputationScore < req.min_reputation_score) {
-          gaps.push(
-            `Reputation score ${profile.reputationScore} / ${req.min_reputation_score} required`
-          );
-        }
-
-        for (const attType of req.required_attestations || []) {
-          const hasAtt = profile.attestations.some(
-            (a) =>
-              a.type === attType &&
-              !a.revoked &&
-              (!a.expiresAt || new Date(a.expiresAt) > new Date())
-          );
-          if (!hasAtt) {
-            const label = attType.replace('kyc_', 'KYC ');
-            gaps.push(`Missing ${label.charAt(0).toUpperCase() + label.slice(1)} verification`);
-          }
-        }
-
-        setMissing(gaps);
-        setStatus(gaps.length ? 'ineligible' : 'eligible');
-      })
-      .catch(() => {
-        if (!cancelled) setStatus(null);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [user?.wallet_public_key, campaignId]);
-
-  if (!status || status === 'loading' || status === 'no-requirements') return null;
-
-  if (status === 'eligible') {
-    return (
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.4rem',
-          padding: '0.45rem 0.75rem',
-          borderRadius: '0.4rem',
-          background: '#f0fff4',
-          border: '1px solid #9ae6b4',
-          fontSize: '0.82rem',
-          color: '#276749',
-          marginBottom: '0.5rem',
-        }}
-        role="status"
-        aria-label="You are eligible to contribute"
-      >
-        <span aria-hidden="true">✅</span>
-        <span>You&apos;re eligible to contribute</span>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      style={{
-        padding: '0.55rem 0.75rem',
-        borderRadius: '0.4rem',
-        background: '#fff5f5',
-        border: '1px solid #fed7d7',
-        fontSize: '0.82rem',
-        color: '#c53030',
-        marginBottom: '0.5rem',
-      }}
-      role="alert"
-    >
-      <div style={{ fontWeight: 600, marginBottom: '0.25rem' }}>
-        <span aria-hidden="true">🔒</span> Requirements not met
-      </div>
-      <ul style={{ margin: 0, paddingLeft: '1.1rem' }}>
-        {missing.map((m, i) => (
-          <li key={i}>{m}</li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-import RecurringPledgeForm from '../components/RecurringPledgeForm';
-import ReferralProgramSettings from '../components/ReferralProgramSettings';
-import CampaignReferralsTab from '../components/CampaignReferralsTab';
-import TreasuryPanel, { TreasuryTransparencyPanel } from '../components/TreasuryPanel';
-import RelativeTime from '../components/RelativeTime';
+import { TreasuryTransparencyPanel } from '../components/TreasuryPanel';
 import DisputeModal from '../components/DisputeModal';
 import EvidenceForm from '../components/EvidenceForm';
-import TransactionHistory from '../components/TransactionHistory';
-import WithdrawalHistoryTimeline from '../components/WithdrawalHistoryTimeline';
-import MilestoneTracker from '../components/MilestoneTracker';
-import MilestoneVotePanel from '../components/MilestoneVotePanel';
-import WithdrawalsSection from '../components/WithdrawalsSection';
 import CampaignDetailSkeleton from '../components/skeletons/CampaignDetailSkeleton';
-import ContributionListSkeleton from '../components/skeletons/ContributionListSkeleton';
 import VerificationBadge from '../components/VerificationBadge';
 import CampaignStatusBadge from '../components/CampaignStatusBadge';
-import { stellarExpertTxUrl } from '../config/stellar';
 import CampaignQRCode from '../components/CampaignQRCode';
-import { getNetwork, signTransaction } from '@stellar/freighter-api';
-import { isConnected, getPublicKey } from '@stellar/freighter-api';
-const BackerInsightsCard = React.lazy(() => import('../components/BackerInsightsCard'));
-import CampaignComments from '../components/CampaignComments';
+import { getNetwork, signTransaction, isConnected } from '@stellar/freighter-api';
 import FollowCampaignButton from '../components/FollowCampaignButton';
-import CampaignCommunicationPreferences from '../components/CampaignCommunicationPreferences';
-import OutcomeSurveyPanel from '../components/campaign/OutcomeSurveyPanel';
-import OutcomeSurveyEditor from '../components/campaign/OutcomeSurveyEditor';
 import PoolManager from '../components/PoolManager';
-import SponsorMatchingPanel from '../components/SponsorMatchingPanel';
 import LanguageToggle from '../components/LanguageToggle';
-import { addRecentlyViewed } from '../lib/recentlyViewed';
+import { useExchangeRate } from '../hooks/useExchangeRate';
+import { useCampaignData } from '../hooks/useCampaignData';
+import {
+  useCampaignUpdates,
+  UPDATE_BODY_MAX,
+  UPDATE_BODY_WARN_THRESHOLD,
+} from '../hooks/useCampaignUpdates';
+
+import CampaignAboutTab from '../components/campaign/tabs/CampaignAboutTab';
+import CampaignRewardsTab from '../components/campaign/tabs/CampaignRewardsTab';
+import CampaignUpdatesTab from '../components/campaign/tabs/CampaignUpdatesTab';
+import CampaignCommentsTab from '../components/campaign/tabs/CampaignCommentsTab';
+import CampaignDataRoom from '../components/CampaignDataRoom';
+import CampaignTeamTab from '../components/campaign/tabs/CampaignTeamTab';
+import CampaignAnalyticsTab from '../components/campaign/tabs/CampaignAnalyticsTab';
+import CampaignContributionsTab from '../components/campaign/tabs/CampaignContributionsTab';
+import CampaignEditModal from '../components/campaign/CampaignEditModal';
+import CampaignShareBar from '../components/campaign/CampaignShareBar';
+import CampaignEmbedSection from '../components/campaign/CampaignEmbedSection';
+import CampaignPublishControls from '../components/campaign/CampaignPublishControls';
+import {
+  CampaignRequirementsNotice,
+  ContributorEligibilityBadge,
+} from '../components/campaign/CampaignEligibilityNotices';
 
 function escapeHtml(text) {
   return text
@@ -264,7 +90,7 @@ function FavoriteToggle({ campaignId }) {
         setFavorited(true);
       }
     } catch {
-      // no-op — leave state unchanged on failure
+      // no-op - leave state unchanged on failure
     } finally {
       setBusy(false);
     }
@@ -286,212 +112,14 @@ function FavoriteToggle({ campaignId }) {
         color: favorited ? 'var(--color-accent)' : 'var(--color-text-hint)',
       }}
     >
-      {favorited ? '★ Favorited' : '☆ Favorite'}
+      {favorited ? 'Favorited' : 'Favorite'}
     </button>
-  );
-}
-
-const UPDATE_BODY_MAX = 5000;
-const UPDATE_BODY_WARN_THRESHOLD = Math.round(UPDATE_BODY_MAX * 0.9);
-
-function CampaignPublishControls({ campaign, isOwner, navigate }) {
-  const [cloning, setCloning] = useState(false);
-  const [publishing, setPublishing] = useState(false);
-  const [scheduling, setScheduling] = useState(false);
-  const [scheduledAt, setScheduledAt] = useState('');
-  const [error, setError] = useState('');
-
-  if (!isOwner) return null;
-
-  async function clone() {
-    setCloning(true);
-    setError('');
-    try {
-      const newCampaign = await api.cloneCampaign(campaign.id);
-      navigate(`/campaigns/${newCampaign.id}`);
-    } catch (err) {
-      setError(err.message || 'Could not clone campaign');
-      setCloning(false);
-    }
-  }
-
-  async function publishNow() {
-    setPublishing(true);
-    setError('');
-    try {
-      await api.publishCampaign(campaign.id);
-      window.location.reload();
-    } catch (err) {
-      setError(err.message || 'Could not publish campaign');
-      setPublishing(false);
-    }
-  }
-
-  async function schedulePublish(e) {
-    e.preventDefault();
-    setScheduling(true);
-    setError('');
-    try {
-      await api.scheduleCampaignPublish(campaign.id, { scheduled_publish_at: scheduledAt || null });
-      window.location.reload();
-    } catch (err) {
-      setError(err.message || 'Could not schedule publishing');
-      setScheduling(false);
-    }
-  }
-
-  return (
-    <div data-no-print style={{ marginBottom: '1.25rem' }}>
-      {campaign.status === 'draft' && (
-        <div
-          className="campaign-card"
-          style={{
-            minHeight: 'auto',
-            padding: '0.85rem',
-            marginBottom: '0.75rem',
-            display: 'grid',
-            gap: '0.6rem',
-          }}
-        >
-          <strong style={{ fontSize: '0.9rem' }}>This campaign is a draft</strong>
-          <p style={{ fontSize: '0.82rem', color: 'var(--color-text-hint)', margin: 0 }}>
-            No wallet or on-chain contracts exist yet. Publish now, or schedule an automatic publish
-            time.
-          </p>
-          {campaign.scheduled_publish_at && (
-            <p style={{ fontSize: '0.82rem', margin: 0 }}>
-              Scheduled to auto-publish at{' '}
-              {new Date(campaign.scheduled_publish_at).toLocaleString()}
-            </p>
-          )}
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={publishNow}
-              disabled={publishing}
-            >
-              {publishing ? 'Publishing…' : 'Publish now'}
-            </button>
-          </div>
-          <form
-            onSubmit={schedulePublish}
-            style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}
-          >
-            <input
-              type="datetime-local"
-              value={scheduledAt}
-              onChange={(e) => setScheduledAt(e.target.value)}
-              style={{ fontSize: '0.85rem' }}
-            />
-            <button
-              type="submit"
-              className="btn-secondary"
-              disabled={scheduling}
-              style={{ fontSize: '0.85rem' }}
-            >
-              {scheduling ? 'Saving…' : 'Schedule publish'}
-            </button>
-          </form>
-          {error && (
-            <p className="alert alert--error" style={{ fontSize: '0.8rem', margin: 0 }}>
-              {error}
-            </p>
-          )}
-        </div>
-      )}
-      <button
-        type="button"
-        className="btn-secondary"
-        style={{ fontSize: '0.85rem' }}
-        onClick={clone}
-        disabled={cloning}
-      >
-        {cloning ? 'Cloning…' : 'Clone campaign'}
-      </button>
-      {campaign.status !== 'draft' && error && (
-        <p className="alert alert--error" style={{ fontSize: '0.8rem', marginTop: '0.5rem' }}>
-          {error}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function ContributionRow({ c }) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(c.sender_public_key);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  return (
-    <div style={styles.row}>
-      <div
-        style={{
-          minWidth: 0,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.75rem',
-        }}
-      >
-        <div style={styles.avatar}>{(c.display_name || 'A')[0].toUpperCase()}</div>
-        <div style={{ minWidth: 0 }}>
-          <div style={styles.sender}>{c.display_name || 'Anonymous'}</div>
-          <div style={styles.convHint}>
-            <button
-              type="button"
-              onClick={handleCopy}
-              title="Copy full public key"
-              style={{
-                background: 'none',
-                border: 'none',
-                color: 'inherit',
-                fontFamily: 'monospace',
-                fontSize: 'inherit',
-                cursor: 'pointer',
-                padding: 0,
-              }}
-            >
-              {c.sender_public_key.slice(0, 4)}…{c.sender_public_key.slice(-4)}
-            </button>
-            {' • '}
-            <RelativeTime date={c.created_at} />
-          </div>
-          {c.refund_status && (
-            <div style={styles.refundTag}>
-              {c.refund_status === 'pending' && 'Refund pending'}
-              {c.refund_status === 'submitted' && 'Refunded'}
-              {c.refund_status === 'indexed' && 'Refunded'}
-              {c.refund_status === 'failed' && 'Refund failed'}
-              {c.refund_status === 'denied' && 'Refund denied'}
-            </div>
-          )}
-          {c.tx_hash && (
-            <a
-              href={stellarExpertTxUrl(c.tx_hash)}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ fontSize: '0.75rem', color: 'var(--color-accent)', fontWeight: 600 }}
-            >
-              View on chain ↗
-            </a>
-          )}
-        </div>
-      </div>
-      {c.amount !== null && (
-        <span style={styles.amount}>
-          {Number(c.amount).toLocaleString()} {c.asset}
-        </span>
-      )}
-    </div>
   );
 }
 
 export default function Campaign() {
   const contributeBtnRef = useRef(null);
+  const deleteModalRef = useRef(null);
   const { id } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -500,273 +128,150 @@ export default function Campaign() {
   const { t, i18n } = useTranslation();
   const currentLocale = (i18n.resolvedLanguage || i18n.language || 'en').split('-')[0];
 
-  const [campaign, setCampaign] = useState(null);
+  const queryParams = new URLSearchParams(location.search);
+  const refParam = queryParams.get('ref') || null;
+  const presetAmount = queryParams.get('amount') || '';
+
+  const [contributed, setContributed] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [isLive, setIsLive] = useState(false);
+
+  const {
+    campaign,
+    setCampaign,
+    loadError,
+    milestones,
+    setMilestones,
+    stretchGoals,
+    tiers,
+    nftRewards,
+    contributions,
+    setContributions,
+    totalContributions,
+    setTotalContributions,
+    activeDispute,
+    hasPendingWithdrawal,
+    refreshCampaign,
+  } = useCampaignData({
+    id,
+    currentLocale,
+    refParam,
+    token,
+    user,
+    contributed,
+    isLive,
+    showAll,
+  });
+
+  const {
+    updates,
+    updateForm,
+    setUpdateForm,
+    updateBusy,
+    updatesError,
+    setUpdatesError,
+    editingUpdateId,
+    setEditingUpdateId,
+    submitUpdate,
+    deleteUpdate,
+    startEditUpdate,
+  } = useCampaignUpdates({ campaignId: id, user });
+
   const { formatNaira } = useExchangeRate(campaign?.asset_type || 'USDC');
   const nairaRaised = campaign ? formatNaira(campaign.raised_amount) : null;
   const nairaTarget = campaign ? formatNaira(campaign.target_amount) : null;
+
   const [translation, setTranslation] = useState(null);
-  const [translations, setTranslations] = useState([]);
-  const [translationsLoading, setTranslationsLoading] = useState(false);
-  const [translationForm, setTranslationForm] = useState(null);
-  const [translationError, setTranslationError] = useState('');
-  const [translationSuccess, setTranslationSuccess] = useState('');
-  const [translationSaving, setTranslationSaving] = useState(false);
-  const [loadError, setLoadError] = useState('');
-  const [contributions, setContributions] = useState(null);
-  const [totalContributions, setTotalContributions] = useState(0);
-  const [showAll, setShowAll] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [showDisputeModal, setShowDisputeModal] = useState(false);
   const [disputeSubmitted, setDisputeSubmitted] = useState(false);
-  const [activeDispute, setActiveDispute] = useState(null);
   const [showEvidenceForm, setShowEvidenceForm] = useState(false);
   const [evidenceSubmitted, setEvidenceSubmitted] = useState(false);
-  const [contributed, setContributed] = useState(false);
-
   const [freighterGuestMode, setFreighterGuestMode] = useState(false);
-  const [showCreatedBanner, setShowCreatedBanner] = useState(!!location.state?.created);
-  const [coverUploadError, setCoverUploadError] = useState(location.state?.coverUploadError || '');
-  const [updates, setUpdates] = useState([]);
-  const [milestones, setMilestones] = useState([]);
-  const [stretchGoals, setStretchGoals] = useState([]);
-  const [updateForm, setUpdateForm] = useState({ title: '', body: '' });
-  const [updateBusy, setUpdateBusy] = useState(false);
-  const [updatesError, setUpdatesError] = useState('');
-  const [isLive, setIsLive] = useState(false);
+  const [showCreatedBanner, setShowCreatedBanner] = useState(Boolean(location.state?.created));
+  const [coverUploadError] = useState(location.state?.coverUploadError || '');
+  const [coverLoadError, setCoverLoadError] = useState(false);
+
+  // Team & Member state
   const [members, setMembers] = useState([]);
   const [inviteForm, setInviteForm] = useState({ email: '', role: 'viewer' });
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteError, setInviteError] = useState('');
   const [inviteSuccess, setInviteSuccess] = useState(false);
+
+  // UI state
   const [showQR, setShowQR] = useState(false);
-  const [showEmbedSection, setShowEmbedSection] = useState(false);
-  const [embedCopied, setEmbedCopied] = useState(false);
-  const [badgeCopied, setBadgeCopied] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
+  const [activeTab, setActiveTab] = useState('team');
   const [isEditingCampaign, setIsEditingCampaign] = useState(false);
-  const [editFormData, setEditFormData] = useState({
-    title: '',
-    description: '',
-    deadline: '',
-  });
-  const [editError, setEditError] = useState('');
-  const [editSuccess, setEditSuccess] = useState('');
-  const [editLoading, setEditLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState('contributions');
-  const [editingUpdateId, setEditingUpdateId] = useState(null);
-  const [analytics, setAnalytics] = useState(null);
-  const [analyticsTab, setAnalyticsTab] = useState('overview');
-  const [backersAnalytics, setBackersAnalytics] = useState(null);
-  const [analyticsBackersLoading, setAnalyticsBackersLoading] = useState(false);
-
-  const [refundBusy, setRefundBusy] = useState(false);
-
-  const [refundError, setRefundError] = useState('');
-  const [refundSuccess, setRefundSuccess] = useState('');
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState('');
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState('');
-  const [hasPendingWithdrawal, setHasPendingWithdrawal] = useState(false);
-  const [referralCode, setReferralCode] = useState(null);
-  const [referralUrl, setReferralUrl] = useState(null);
-  const [referralLeaderboard, setReferralLeaderboard] = useState(null);
-  const [tiers, setTiers] = useState([]);
-  const [nftRewards, setNftRewards] = useState([]);
-  const [analyticsLoading, setAnalyticsLoading] = useState(false);
-  const [milestonesLoading, setMilestonesLoading] = useState(false);
-  const [contractStatus, setContractStatus] = useState(null);
-  const [contractStatusError, setContractStatusError] = useState(null);
-  const [contractAddress, setContractAddress] = useState(null);
-  const [embedCode, setEmbedCode] = useState('');
-  const [contributorRefundBusy, setContributorRefundBusy] = useState(false);
-  const [contributorRefundError, setContributorRefundError] = useState('');
-  const [contributorRefundSuccess, setContributorRefundSuccess] = useState('');
-  const editModalRef = useRef(null);
-  const deleteModalRef = useRef(null);
 
-  const refParam = new URLSearchParams(location.search).get('ref');
-  const presetAmount = new URLSearchParams(location.search).get('amount') || '';
+  // Analytics state
+  const [analytics, setAnalytics] = useState(null);
+  const [analyticsTab, setAnalyticsTab] = useState('overview');
+  const [backersAnalytics, setBackersAnalytics] = useState(null);
+  const [analyticsBackersLoading, setAnalyticsBackersLoading] = useState(false);
+  const [referralLeaderboard, setReferralLeaderboard] = useState([]);
+
+  // Refund state
+  const [refundBusy, setRefundBusy] = useState(false);
+  const [refundError, setRefundError] = useState('');
+  const [refundSuccess, setRefundSuccess] = useState('');
+  const [cloneBusy, setCloneBusy] = useState(false);
+  const [cloneError, setCloneError] = useState('');
 
   const currentUserId = user?.id || user?.userId;
-  const userRole =
-    campaign?.user_role ||
-    (currentUserId && campaign && String(campaign.creator_id) === String(currentUserId)
-      ? 'owner'
-      : null);
-  const isOwner = userRole === 'owner';
+  const isOwner = Boolean(
+    campaign &&
+    (campaign.user_role === 'owner' ||
+      (currentUserId && String(campaign.creator_id) === String(currentUserId)))
+  );
+  const userRole = campaign?.user_role || (isOwner ? 'owner' : null);
+  const canManageTeam = userRole === 'owner' || userRole === 'manager';
+  const canChangeRoles = userRole === 'owner';
+  const canPostUpdate = userRole === 'owner' || userRole === 'manager';
+  const canEditCampaign =
+    (userRole === 'owner' || userRole === 'editor') &&
+    ['active', 'funded'].includes(campaign?.status);
+  const canViewAnalytics = userRole === 'owner' || userRole === 'manager' || userRole === 'viewer';
+  const acceptedMembers = members.filter((m) => m.accepted_at);
+  const pendingInvites = members.filter((m) => !m.accepted_at);
 
-  useEffect(() => {
-    if (!user || !id) return;
-    api
-      .getReferralCode(id)
-      .then((data) => {
-        setReferralCode(data.referral_code);
-        setReferralUrl(data.referral_url);
-      })
-      .catch(() => {});
-  }, [user, id]);
+  const campaignUrl = `${typeof window !== 'undefined' ? window.location.origin : ''}/campaigns/${id}`;
+  const apiBase = (
+    import.meta.env.VITE_API_BASE_URL ||
+    (typeof window !== 'undefined' ? window.location.origin : '')
+  ).replace(/\/+$/, '');
+  const widgetEmbedCode = `<iframe src="${typeof window !== 'undefined' ? window.location.origin : ''}/widget/campaigns/${id}" width="320" height="140" frameborder="0" style="border-radius:10px" title="CrowdPay funding widget"></iframe>`;
+  const fullEmbedCode = `<iframe src="${typeof window !== 'undefined' ? window.location.origin : ''}/embed/campaigns/${id}" width="480" height="280" frameborder="0" title="CrowdPay campaign embed"></iframe>`;
+  const badgeMarkdown = `[![CrowdPay](${apiBase}/api/campaigns/${id}/badge.svg)](${campaignUrl})`;
 
-  useEffect(() => {
-    if (!isEditingCampaign) return;
-    const onKey = (e) => {
-      if (e.key === 'Escape') handleCloseEditModal();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isEditingCampaign, handleCloseEditModal]);
+  const referralUrl = campaign?.referral_code
+    ? `${typeof window !== 'undefined' ? window.location.origin : ''}/campaigns/${id}?ref=${campaign.referral_code}`
+    : null;
 
+  // Load team members and analytics when role allows
   useEffect(() => {
-    if (!isEditingCampaign) return;
-    const modal = editModalRef.current;
-    if (!modal) return;
-    const focusable = modal.querySelectorAll(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-    );
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    first?.focus();
-    function trapTab(e) {
-      if (e.key !== 'Tab') return;
-      if (e.shiftKey) {
-        if (document.activeElement === first) {
-          e.preventDefault();
-          last?.focus();
-        }
-      } else {
-        if (document.activeElement === last) {
-          e.preventDefault();
-          first?.focus();
-        }
-      }
+    if (!campaign || !id) return;
+    if (canManageTeam) {
+      api
+        .getCampaignMembers(id)
+        .then(setMembers)
+        .catch(() => setMembers([]));
+    } else {
+      setMembers([]);
     }
-    modal.addEventListener('keydown', trapTab);
-    return () => modal.removeEventListener('keydown', trapTab);
-  }, [isEditingCampaign]);
-
-  useEffect(() => {
-    if (!showDeleteDialog) return;
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        setShowDeleteDialog(false);
-        setDeleteConfirmation('');
-        setDeleteError('');
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showDeleteDialog]);
-
-  useEffect(() => {
-    if (!showDeleteDialog) return;
-    const modal = deleteModalRef.current;
-    if (!modal) return;
-    const focusable = modal.querySelectorAll(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-    );
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    first?.focus();
-    function trapTab(e) {
-      if (e.key !== 'Tab') return;
-      if (e.shiftKey) {
-        if (document.activeElement === first) {
-          e.preventDefault();
-          last?.focus();
-        }
-      } else {
-        if (document.activeElement === last) {
-          e.preventDefault();
-          first?.focus();
-        }
-      }
+    if (canViewAnalytics) {
+      api
+        .getCampaignAnalytics(id)
+        .then(setAnalytics)
+        .catch(() => setAnalytics(null));
+    } else {
+      setAnalytics(null);
     }
-    modal.addEventListener('keydown', trapTab);
-    return () => modal.removeEventListener('keydown', trapTab);
-  }, [showDeleteDialog]);
-
-  useEffect(() => {
-    if (!isOwner || !id) return;
-    api
-      .getReferralLeaderboard(id)
-      .then(setReferralLeaderboard)
-      .catch(() => {});
-  }, [isOwner, id]);
-
-  useEffect(() => {
-    document.body.dataset.printUrl = window.location.href;
-    document.body.dataset.printDate = new Date().toLocaleDateString();
-    return () => {
-      delete document.body.dataset.printUrl;
-      delete document.body.dataset.printDate;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!campaign) return;
-    const baseUrl = import.meta.env.VITE_API_URL || window.location.origin;
-    const ogImageUrl =
-      campaign.og_image_url || `${baseUrl}/api/campaigns/${campaign.id}/og-image.png`;
-    const setMeta = (property, content) => {
-      let el = document.querySelector(`meta[property="${property}"]`);
-      if (!el) {
-        el = document.createElement('meta');
-        el.setAttribute('property', property);
-        document.head.appendChild(el);
-      }
-      el.setAttribute('content', content);
-    };
-    setMeta('og:title', campaign.title);
-    setMeta('og:description', (campaign.description || '').slice(0, 160));
-    setMeta('og:image', ogImageUrl);
-    setMeta('og:url', campaign.share_url || window.location.href);
-    setMeta('og:type', 'website');
-    return () => {
-      ['og:title', 'og:description', 'og:image', 'og:url', 'og:type'].forEach((p) => {
-        document.querySelector(`meta[property="${p}"]`)?.remove();
-      });
-    };
-  }, [campaign]);
-
-  useEffect(() => {
-    setLoadError('');
-    const campaignOpts = {
-      locale: currentLocale,
-      ...(refParam ? { ref: refParam } : {}),
-    };
-    api
-      .getCampaign(id, campaignOpts)
-      .then((data) => {
-        setCampaign(data);
-        addRecentlyViewed(data.id);
-        const role = data.user_role;
-        if (role === 'owner' || role === 'manager') {
-          setActiveTab('team');
-          api
-            .getCampaignMembers(id)
-            .then(setMembers)
-            .catch(() => setMembers([]));
-        } else {
-          setMembers([]);
-        }
-        if (role === 'owner' || role === 'manager' || role === 'viewer') {
-          api
-            .getCampaignAnalytics(id)
-            .then(setAnalytics)
-            .catch(() => setAnalytics(null))
-            .finally(() => setAnalyticsLoading(false));
-        } else {
-          setAnalytics(null);
-          setAnalyticsLoading(false);
-        }
-
-        // Reset analytics sub-tab per load
-        setAnalyticsTab('overview');
-        setBackersAnalytics(null);
-        setAnalyticsBackersLoading(false);
-      })
-      .catch((err) => setLoadError(err.message || 'Could not load campaign.'));
-  }, [id, currentLocale, refParam, contributed]);
+  }, [id, canManageTeam, canViewAnalytics, campaign]);
 
   // Load backer insights when analytics tab is 'backers'
   useEffect(() => {
@@ -782,155 +287,22 @@ export default function Campaign() {
       .finally(() => setAnalyticsBackersLoading(false));
   }, [id, analyticsTab]);
 
-  // Load contributions
+  // Load referral leaderboard for owner
   useEffect(() => {
-    api
-      .getContributions(id, { limit: showAll ? 100 : 10, offset: 0 })
-      .then((data) => {
-        setContributions(data.contributions || []);
-        setTotalContributions(data.total || 0);
-      })
-      .catch(() => {
-        setContributions([]);
-        setTotalContributions(0);
-      });
-  }, [id, showAll, contributed]);
-
-  // Load milestones, stretch goals, contract status, tiers, NFT rewards, updates
-  useEffect(() => {
-    setMilestonesLoading(true);
-    api
-      .getMilestones(id, { locale: currentLocale })
-      .then(setMilestones)
-      .catch(() => setMilestones([]))
-      .finally(() => setMilestonesLoading(false));
-    api
-      .getStretchGoals(id)
-      .then(setStretchGoals)
-      .catch(() => setStretchGoals([]));
-    api
-      .getContractStatus(id)
-      .then((data) => {
-        setContractStatus(data);
-        setContractStatusError('');
-      })
-      .catch((err) => {
-        setContractStatus(null);
-        setContractStatusError(err.message || 'Could not load on-chain status.');
-      });
-    api
-      .getCampaignTiers(id)
-      .then((data) => setTiers(Array.isArray(data) ? data : []))
-      .catch(() => setTiers([]));
-    api
-      .getCampaignNftRewards(id)
-      .then((data) => setNftRewards(Array.isArray(data?.rewards) ? data.rewards : []))
-      .catch(() => setNftRewards([]));
-    api
-      .getCampaignUpdates(id, { limit: 20 })
-      .then(setUpdates)
-      .catch(() => setUpdates([]));
-
-    // Check for pending withdrawals
-    if (token) {
+    if (!campaign || !id || !isOwner) return;
+    if (api.getReferralLeaderboard) {
       api
-        .listWithdrawals(id)
-        .then((withdrawals) => {
-          const hasPending = withdrawals.some((w) => w.status === 'pending');
-          setHasPendingWithdrawal(hasPending);
-        })
-        .catch(() => setHasPendingWithdrawal(false));
+        .getReferralLeaderboard(id)
+        .then((data) =>
+          setReferralLeaderboard(Array.isArray(data) ? data : data?.leaderboard || [])
+        )
+        .catch(() => setReferralLeaderboard([]));
     }
-  }, [id, token, currentLocale, contributed]);
+  }, [campaign, id, isOwner]);
 
+  // Live SSE stream
   useEffect(() => {
-    if (!id || !user || campaign?.status !== 'disputed') {
-      setActiveDispute(null);
-      return;
-    }
-    api
-      .getCampaignDispute(id)
-      .then((data) => setActiveDispute(data.dispute))
-      .catch(() => setActiveDispute(null));
-  }, [id, user, campaign?.status]);
-
-  useEffect(() => {
-    if (!campaign || !id || !user) return;
-    const currentUserId = user.id || user.userId;
-    const resolvedRole =
-      campaign.user_role ||
-      (currentUserId && String(campaign.creator_id) === String(currentUserId) ? 'owner' : null);
-    if (resolvedRole !== 'owner') return;
-    api
-      .getReferralLeaderboard(id)
-      .then(setReferralLeaderboard)
-      .catch(() => {});
-  }, [campaign, id, user]);
-
-  useEffect(() => {
-    if (!id) return;
-    if (isLive) return;
-    if (!campaign) return;
-
-    const isCampaignClosed = [
-      'funded',
-      'closed',
-      'withdrawn',
-      'failed',
-      'completed',
-      'refunded',
-    ].includes(campaign.status);
-    if (isCampaignClosed) return;
-
-    let intervalId = null;
-    let aborted = false;
-
-    const refresh = async () => {
-      if (aborted) return;
-      if (document.visibilityState !== 'visible') return;
-      try {
-        const [nextCampaign, nextContributionsData] = await Promise.all([
-          api.getCampaign(id),
-          api.getContributions(id, { limit: showAll ? 100 : 10, offset: 0 }),
-        ]);
-        if (aborted) return;
-        setCampaign(nextCampaign);
-        setContributions(nextContributionsData.contributions || []);
-        setTotalContributions(nextContributionsData.total || 0);
-      } catch {
-        // ignore transient polling errors
-      }
-    };
-
-    const start = () => {
-      if (intervalId !== null) return;
-      refresh();
-      intervalId = window.setInterval(refresh, 15_000);
-    };
-
-    const stop = () => {
-      if (intervalId === null) return;
-      window.clearInterval(intervalId);
-      intervalId = null;
-    };
-
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') start();
-      else stop();
-    };
-
-    document.addEventListener('visibilitychange', onVisibility);
-    onVisibility();
-
-    return () => {
-      aborted = true;
-      stop();
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [id, token, isLive, campaign, showAll]);
-
-  useEffect(() => {
-    if (!window.EventSource) return;
+    if (typeof window === 'undefined' || !window.EventSource || !id) return;
 
     let es = null;
     let retryDelay = 1000;
@@ -939,7 +311,6 @@ export default function Campaign() {
 
     function connect() {
       if (isUnmounted) return;
-
       es = new EventSource(`/api/campaigns/${id}/stream`);
 
       es.onopen = () => {
@@ -963,7 +334,6 @@ export default function Campaign() {
             if (exists) return current;
 
             setTotalContributions((t) => t + 1);
-
             const updated = [msg.contribution, ...current];
             if (!showAll && updated.length > 10) {
               return updated.slice(0, 10);
@@ -975,8 +345,7 @@ export default function Campaign() {
 
       es.onerror = () => {
         setIsLive(false);
-        es.close();
-
+        if (es) es.close();
         if (!isUnmounted) {
           retryTimeout = setTimeout(() => {
             connect();
@@ -994,20 +363,41 @@ export default function Campaign() {
       if (retryTimeout) clearTimeout(retryTimeout);
       setIsLive(false);
     };
-  }, [id, showAll]);
+  }, [id, showAll, setCampaign, setContributions, setTotalContributions]);
 
+  // Clean location state
   useEffect(() => {
-    if (location.state?.created) {
+    if (location.state?.created && typeof window !== 'undefined') {
       window.history.replaceState({}, document.title);
     }
   }, [location.state]);
 
+  async function handleFreighterContribute() {
+    try {
+      const connected = await isConnected()
+        .then((r) => r?.isConnected ?? r)
+        .catch(() => false);
+      if (!connected) {
+        window.open('https://www.freighter.app/', '_blank', 'noopener,noreferrer');
+        return;
+      }
+      setFreighterGuestMode(true);
+      setShowModal(true);
+    } catch {
+      window.open('https://www.freighter.app/', '_blank', 'noopener,noreferrer');
+    }
+  }
+
   async function handleClone() {
+    setCloneBusy(true);
+    setCloneError('');
     try {
       const data = await api.getCloneData(id);
       navigate('/campaigns/new', { state: { prefill: data } });
     } catch (err) {
-      window.alert(err.message || 'Failed to fetch campaign clone data');
+      setCloneError(err.message || t('campaign.cloneFailedFallback'));
+    } finally {
+      setCloneBusy(false);
     }
   }
 
@@ -1072,188 +462,6 @@ export default function Campaign() {
     }
   }
 
-  function handleOpenEditModal() {
-    if (!campaign) return;
-    setEditFormData({
-      title: campaign.title || '',
-      description: campaign.description || '',
-      deadline: campaign.deadline ? campaign.deadline.split('T')[0] : '',
-      target_amount: campaign.target_amount || '',
-    });
-    setEditError('');
-    setEditSuccess('');
-    setTranslationForm(null);
-    setTranslationError('');
-    setTranslationSuccess('');
-    setIsEditingCampaign(true);
-    setTranslationsLoading(true);
-    api
-      .getCampaignTranslations(campaign.id)
-      .then((data) => setTranslations(Array.isArray(data) ? data : []))
-      .catch(() => setTranslations([]))
-      .finally(() => setTranslationsLoading(false));
-  }
-
-  function handleCloseEditModal() {
-    setIsEditingCampaign(false);
-    setEditFormData({ title: '', description: '', deadline: '', target_amount: '' });
-    setEditError('');
-    setEditSuccess('');
-    setTranslationForm(null);
-    setTranslationError('');
-    setTranslationSuccess('');
-  }
-
-  function handleStartAddTranslation(locale) {
-    const existing = translations.find((t) => t.locale === locale || t.language === locale);
-    setTranslationError('');
-    setTranslationSuccess('');
-    if (existing) {
-      let mt = existing.milestone_titles || [];
-      if (typeof mt === 'string') {
-        try {
-          mt = JSON.parse(mt);
-        } catch {
-          mt = [];
-        }
-      }
-      setTranslationForm({
-        locale,
-        title: existing.title || '',
-        description: existing.description || '',
-        milestone_titles: Array.isArray(mt) ? [...mt] : [],
-      });
-    } else {
-      setTranslationForm({
-        locale,
-        title: '',
-        description: '',
-        milestone_titles: (milestones || []).map(() => ''),
-      });
-    }
-  }
-
-  async function handleSaveTranslation() {
-    if (!translationForm) return;
-    if (!translationForm.title.trim()) {
-      setTranslationError('Title is required for translation');
-      return;
-    }
-    setTranslationSaving(true);
-    setTranslationError('');
-    try {
-      const saved = await api.saveCampaignTranslation(campaign.id, {
-        locale: translationForm.locale,
-        title: translationForm.title.trim(),
-        description: translationForm.description.trim() || null,
-        milestone_titles: translationForm.milestone_titles || [],
-      });
-      setTranslations((prev) => {
-        const filtered = prev.filter(
-          (t) => t.locale !== translationForm.locale && t.language !== translationForm.locale
-        );
-        return [...filtered, saved];
-      });
-      setTranslationSuccess(`Translation for ${translationForm.locale.toUpperCase()} saved!`);
-      setTranslationForm(null);
-      if (currentLocale === translationForm.locale) {
-        api
-          .getCampaign(id, { locale: currentLocale })
-          .then(setCampaign)
-          .catch(() => {});
-        api
-          .getMilestones(id, { locale: currentLocale })
-          .then(setMilestones)
-          .catch(() => {});
-      }
-      setTimeout(() => setTranslationSuccess(''), 3000);
-    } catch (err) {
-      setTranslationError(err.message || 'Failed to save translation');
-    } finally {
-      setTranslationSaving(false);
-    }
-  }
-
-  async function handleDeleteTranslation(locale) {
-    if (!window.confirm(`Are you sure you want to delete the ${locale.toUpperCase()} translation?`))
-      return;
-    try {
-      await api.deleteCampaignTranslation(campaign.id, locale);
-      setTranslations((prev) => prev.filter((t) => t.locale !== locale && t.language !== locale));
-      if (currentLocale === locale) {
-        api
-          .getCampaign(id, { locale: currentLocale })
-          .then(setCampaign)
-          .catch(() => {});
-        api
-          .getMilestones(id, { locale: currentLocale })
-          .then(setMilestones)
-          .catch(() => {});
-      }
-    } catch (err) {
-      setTranslationError(err.message || 'Failed to delete translation');
-    }
-  }
-
-  async function handleSaveEdit() {
-    setEditError('');
-
-    // Validate form
-    if (!editFormData.title.trim()) {
-      setEditError('Title is required');
-      return;
-    }
-    if (editFormData.title.length > 100) {
-      setEditError('Title must be at most 100 characters');
-      return;
-    }
-    if (editFormData.description.length > 1000) {
-      setEditError('Description must be at most 1000 characters');
-      return;
-    }
-    if (editFormData.deadline) {
-      const deadlineDate = new Date(editFormData.deadline);
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      deadlineDate.setHours(0, 0, 0, 0);
-      if (deadlineDate < today) {
-        setEditError('Deadline cannot be in the past');
-        return;
-      }
-    }
-
-    try {
-      setEditLoading(true);
-      const updates = {};
-      if (editFormData.title !== campaign.title) updates.title = editFormData.title;
-      if (editFormData.description !== campaign.description)
-        updates.description = editFormData.description;
-      if (editFormData.deadline !== (campaign.deadline ? campaign.deadline.split('T')[0] : '')) {
-        updates.deadline = editFormData.deadline || null;
-      }
-      if (editFormData.target_amount !== campaign.target_amount) {
-        updates.target_amount = editFormData.target_amount;
-      }
-
-      if (Object.keys(updates).length === 0) {
-        setEditError('No changes to save');
-        setEditLoading(false);
-        return;
-      }
-
-      const updated = await api.updateCampaign(campaign.id, updates, token);
-      setCampaign(updated);
-      setIsEditingCampaign(false);
-      setEditFormData({ title: '', description: '', deadline: '', target_amount: '' });
-      setEditSuccess('Campaign updated successfully!');
-      setTimeout(() => setEditSuccess(''), 3000);
-    } catch (err) {
-      setEditError(err.message || 'Failed to update campaign');
-    } finally {
-      setEditLoading(false);
-    }
-  }
-
   async function handleInitiateRefund() {
     setRefundBusy(true);
     setRefundError('');
@@ -1262,7 +470,6 @@ export default function Campaign() {
       const initRes = await api.initiateRefund(campaign.id);
       const unsignedXdr = initRes.unsigned_xdr;
 
-      let signedXdr = unsignedXdr;
       if (user?.wallet_type === 'freighter') {
         const network = await getNetwork();
         if (network?.error) throw new Error('Could not read Freighter network');
@@ -1274,13 +481,11 @@ export default function Campaign() {
         if (signed?.error) throw new Error(signed.error?.message || 'Freighter signing failed');
         if (!signed?.signedTxXdr) throw new Error('Freighter did not return a signed transaction');
 
-        const approveRes = await api.approveRefundCreator(campaign.id, {
+        await api.approveRefundCreator(campaign.id, {
           signed_xdr: signed.signedTxXdr,
         });
-        signedXdr = approveRes.signed_xdr;
       } else {
-        const approveRes = await api.approveRefundCreator(campaign.id, {});
-        signedXdr = approveRes.signed_xdr;
+        await api.approveRefundCreator(campaign.id, {});
       }
 
       let isPlatformApprover = false;
@@ -1289,7 +494,7 @@ export default function Campaign() {
         if (capRes.can_approve_platform) {
           isPlatformApprover = true;
         }
-      } catch (err) {
+      } catch {
         // ignore
       }
 
@@ -1309,32 +514,10 @@ export default function Campaign() {
     }
   }
 
-  async function handleContributorRefund(contributionId) {
-    setContributorRefundBusy(true);
-    setContributorRefundError('');
-    setContributorRefundSuccess('');
-    try {
-      await api.requestContributionRefund(contributionId);
-      setContributorRefundSuccess('Your on-chain refund has been submitted.');
-      api
-        .getContributions(id, { limit: showAll ? 100 : 10, offset: 0 })
-        .then((data) => {
-          setContributions(data.contributions || []);
-          setTotalContributions(data.total || 0);
-        })
-        .catch(() => {});
-    } catch (err) {
-      setContributorRefundError(err.message || 'On-chain refund failed.');
-    } finally {
-      setContributorRefundBusy(false);
-    }
-  }
-
   async function handleDeleteCampaign() {
     setDeleteError('');
     if (!campaign) return;
 
-    // Check if confirmation matches campaign title
     if (deleteConfirmation !== campaign.title) {
       setDeleteError('Confirmation does not match campaign title');
       return;
@@ -1345,7 +528,6 @@ export default function Campaign() {
       await api.deleteCampaign(campaign.id, token);
       setShowDeleteDialog(false);
       setDeleteConfirmation('');
-      // Redirect to home after successful deletion
       window.location.href = '/';
     } catch (err) {
       setDeleteError(err.message || 'Failed to delete campaign');
@@ -1358,12 +540,22 @@ export default function Campaign() {
     if (!campaign) return;
     const tTitle = translation?.title || campaign.title;
     const tDesc = translation?.description || campaign.description || '';
-    document.title = `${tTitle} | CrowdPay`;
+    const previousTitle = document.title;
+    const previousMeta = new Map();
+
+    const getMeta = (name, property = false) =>
+      document.querySelector(property ? `meta[property="${name}"]` : `meta[name="${name}"]`);
+
+    const rememberMeta = (name, property = false) => {
+      const key = `${property ? 'property' : 'name'}:${name}`;
+      if (previousMeta.has(key)) return;
+      const el = getMeta(name, property);
+      previousMeta.set(key, el ? { el, content: el.getAttribute('content') } : null);
+    };
 
     const updateMeta = (name, content, property = false) => {
-      let el = document.querySelector(
-        property ? `meta[property="${name}"]` : `meta[name="${name}"]`
-      );
+      rememberMeta(name, property);
+      let el = getMeta(name, property);
       if (!el) {
         el = document.createElement('meta');
         if (property) el.setAttribute('property', name);
@@ -1373,17 +565,43 @@ export default function Campaign() {
       el.setAttribute('content', content);
     };
 
+    const baseUrl = import.meta.env.VITE_API_URL || window.location.origin;
+    const ogImageUrl = campaign.cover_image_url
+      || campaign.og_image_url
+      || `${baseUrl}/api/campaigns/${campaign.id}/og-image.png`;
+
+    document.title = `${tTitle} | CrowdPay`;
+
     updateMeta('description', tDesc);
     updateMeta('og:title', tTitle, true);
-    updateMeta('og:description', tDesc, true);
-    updateMeta('og:url', window.location.href, true);
-    if (campaign.cover_image_url) {
-      updateMeta('og:image', campaign.cover_image_url, true);
-      updateMeta('twitter:image', campaign.cover_image_url);
-    }
+    updateMeta('og:description', tDesc.slice(0, 160), true);
+    updateMeta('og:url', campaign.share_url || window.location.href, true);
+    updateMeta('og:image', ogImageUrl, true);
+    updateMeta('og:type', 'website', true);
     updateMeta('twitter:card', 'summary_large_image');
     updateMeta('twitter:title', tTitle);
     updateMeta('twitter:description', tDesc);
+    if (ogImageUrl) updateMeta('twitter:image', ogImageUrl);
+
+    return () => {
+      document.title = previousTitle;
+      previousMeta.forEach((previous, key) => {
+        const separator = key.indexOf(':');
+        const kind = key.slice(0, separator);
+        const name = key.slice(separator + 1);
+        const property = kind === 'property';
+        const el = getMeta(name, property);
+        if (previous) {
+          if (el) el.setAttribute('content', previous.content);
+          else {
+            previous.el.setAttribute('content', previous.content);
+            document.head.appendChild(previous.el);
+          }
+        } else {
+          el?.remove();
+        }
+      });
+    };
   }, [campaign, translation]);
 
   if (loadError && !campaign) {
@@ -1393,7 +611,7 @@ export default function Campaign() {
           {loadError}
         </p>
         <Link to="/discover" style={{ color: 'var(--color-accent)', fontWeight: 600 }}>
-          ← Back to campaigns
+          Back to campaigns
         </Link>
       </main>
     );
@@ -1404,106 +622,7 @@ export default function Campaign() {
   }
 
   const pct = Math.min(100, (campaign.raised_amount / campaign.target_amount) * 100).toFixed(1);
-  const canManageTeam = userRole === 'owner' || userRole === 'manager';
-  const canChangeRoles = userRole === 'owner';
-  const canPostUpdate = userRole === 'owner' || userRole === 'manager';
-  const canEditCampaign =
-    (userRole === 'owner' || userRole === 'editor') &&
-    ['active', 'funded'].includes(campaign.status);
-  const canViewAnalytics = userRole === 'owner' || userRole === 'manager' || userRole === 'viewer';
-  const acceptedMembers = members.filter((m) => m.accepted_at);
-  const pendingInvites = members.filter((m) => !m.accepted_at);
-  const campaignUrl = `${window.location.origin}/campaigns/${id}`;
-  const apiBase = (import.meta.env.VITE_API_BASE_URL || `${window.location.origin}`).replace(
-    /\/+$/,
-    ''
-  );
-  const widgetEmbedCode = `<iframe src="${window.location.origin}/widget/campaigns/${id}" width="320" height="140" frameborder="0" style="border-radius:10px" title="CrowdPay funding widget"></iframe>`;
-  const fullEmbedCode = `<iframe src="${window.location.origin}/embed/campaigns/${id}" width="480" height="280" frameborder="0" title="CrowdPay campaign embed"></iframe>`;
-  const badgeMarkdown = `[![CrowdPay](${apiBase}/api/campaigns/${id}/badge.svg)](${campaignUrl})`;
 
-  function canEditUpdate(update) {
-    return Date.now() - new Date(update.created_at).getTime() <= 24 * 60 * 60 * 1000;
-  }
-
-  function startEditUpdate(update) {
-    setEditingUpdateId(update.id);
-    setUpdateForm({ title: update.title, body: update.body });
-    setUpdatesError('');
-  }
-
-  function cancelUpdateEdit() {
-    setEditingUpdateId(null);
-    setUpdateForm({ title: '', body: '' });
-    setUpdatesError('');
-  }
-
-  async function handleFreighterContribute() {
-    try {
-      const connected = await isConnected()
-        .then((r) => r?.isConnected ?? r)
-        .catch(() => false);
-      if (!connected) {
-        window.open('https://www.freighter.app/', '_blank', 'noopener,noreferrer');
-        return;
-      }
-      setFreighterGuestMode(true);
-      setShowModal(true);
-    } catch {
-      window.open('https://www.freighter.app/', '_blank', 'noopener,noreferrer');
-    }
-  }
-
-  async function submitUpdate(e) {
-    e.preventDefault();
-    setUpdatesError('');
-
-    if (updateForm.body.length > UPDATE_BODY_MAX) {
-      setUpdatesError(
-        `Update body must be ${UPDATE_BODY_MAX} characters or fewer (currently ${updateForm.body.length})`
-      );
-      return;
-    }
-
-    setUpdateBusy(true);
-
-    try {
-      if (editingUpdateId) {
-        const updated = await api.updateCampaignUpdate(campaign.id, editingUpdateId, {
-          title: updateForm.title.trim(),
-          body: updateForm.body.trim(),
-        });
-
-        setUpdates((prev) => prev.map((item) => (item.id === editingUpdateId ? updated : item)));
-        setEditingUpdateId(null);
-      } else {
-        const created = await api.postCampaignUpdate(campaign.id, {
-          title: updateForm.title.trim(),
-          body: updateForm.body.trim(),
-        });
-
-        setUpdates((prev) => [created, ...prev]);
-      }
-
-      setUpdateForm({ title: '', body: '' });
-    } catch (err) {
-      setUpdatesError(err.message || 'Could not save update');
-    } finally {
-      setUpdateBusy(false);
-    }
-  }
-
-  async function deleteUpdate(updateId) {
-    if (!confirm('Delete this campaign update?')) return;
-
-    setUpdatesError('');
-    try {
-      await api.deleteCampaignUpdate(campaign.id, updateId);
-      setUpdates((prev) => prev.filter((item) => item.id !== updateId));
-    } catch (err) {
-      setUpdatesError(err.message || 'Could not delete update');
-    }
-  }
   return (
     <main
       className="container"
@@ -1608,19 +727,20 @@ export default function Campaign() {
           <strong>{t('campaign.legacyCampaign')}</strong> {t('campaign.legacyCampaignDescription')}
         </div>
       )}
-      {editSuccess && (
-        <div className="alert alert--success" style={{ marginBottom: '1.25rem' }} role="status">
-          {editSuccess}
-        </div>
-      )}
-      {campaign.cover_image_url && (
-        <img src={campaign.cover_image_url} alt={campaign.title} style={styles.detailCoverImage} />
-      )}
-      {!campaign.cover_image_url && (
+
+      {(campaign.cover_image_url || campaign.coverImage) && !coverLoadError ? (
+        <img
+          src={campaign.cover_image_url || campaign.coverImage}
+          alt={campaign.title}
+          style={styles.detailCoverImage}
+          onError={() => setCoverLoadError(true)}
+        />
+      ) : (
         <div style={styles.detailCoverPlaceholder} aria-hidden="true">
           <span style={styles.detailCoverPlaceholderText}>{t('campaign.noImage')}</span>
         </div>
       )}
+
       <div style={styles.header}>
         <div style={styles.badgeRow}>
           <span style={styles.asset}>{campaign.asset_type}</span>
@@ -1647,10 +767,11 @@ export default function Campaign() {
                 gap: '0.25rem',
               }}
             >
-              <span aria-hidden="true">⛓️</span> On-chain verified
+              On-chain verified
             </span>
           )}
         </div>
+
         <LanguageToggle
           campaignId={campaign.id}
           defaultLanguage={campaign.locale || currentLocale}
@@ -1658,6 +779,7 @@ export default function Campaign() {
           defaultDescription={campaign.description || ''}
           onTranslationChange={setTranslation}
         />
+
         {campaign.status === 'disputed' && (
           <div
             className="alert alert--error"
@@ -1684,6 +806,7 @@ export default function Campaign() {
               ))}
           </div>
         )}
+
         <h1 style={styles.title}>{translation?.title || campaign.title}</h1>
         {campaign.creator_name && <p style={styles.creator}>by {campaign.creator_name}</p>}
         <div
@@ -1698,106 +821,14 @@ export default function Campaign() {
 
       {campaign.wallet_mode === 'contract' && (
         <div style={{ ...styles.card, marginBottom: '1rem' }}>
-          <TreasuryTransparencyPanel campaignId={campaign.id} assetType={campaign.asset_type} />
+          <TreasuryTransparencyPanel campaignId={campaign.id} assetType={campaign.asset_type} explorerBase={import.meta.env.VITE_STELLAR_EXPLORER_URL || (import.meta.env.VITE_STELLAR_NETWORK === 'PUBLIC' ? 'https://stellar.expert/explorer/public' : 'https://stellar.expert/explorer/testnet')} />
         </div>
       )}
 
-      <CampaignComments campaignId={campaign.id} campaign={campaign} />
+      {/* Rewards Tab: NFT proof of support and Reward Tiers */}
+      <CampaignRewardsTab nftRewards={nftRewards} tiers={tiers} formatNaira={formatNaira} />
 
-      {nftRewards.length > 0 && (
-        <div style={{ marginBottom: '1rem' }}>
-          <h2 style={styles.sectionTitle}>NFT proof of support</h2>
-          <div style={{ display: 'grid', gap: '0.75rem' }}>
-            {nftRewards.slice(0, 3).map((reward) => (
-              <div key={reward.id} style={{ ...styles.card, marginBottom: 0 }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    gap: '0.75rem',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <strong>{reward.reward_tier_title || 'NFT reward'}</strong>
-                  <span style={styles.small}>{reward.status || 'configured'}</span>
-                </div>
-                {reward.serial_number && (
-                  <p style={{ ...styles.small, marginTop: '0.4rem' }}>
-                    Serial: {reward.serial_number}
-                  </p>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {tiers.length > 0 && (
-        <div style={{ marginBottom: '1rem' }}>
-          <h2 style={styles.sectionTitle}>Reward tiers</h2>
-          <div style={{ display: 'grid', gap: '0.85rem' }}>
-            {tiers.map((tier) => (
-              <div
-                key={tier.id}
-                style={{
-                  ...styles.card,
-                  marginBottom: 0,
-                  opacity: tier.sold_out ? 0.65 : 1,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    gap: '0.75rem',
-                    flexWrap: 'wrap',
-                    alignItems: 'baseline',
-                  }}
-                >
-                  <strong style={{ fontSize: '1.05rem' }}>{tier.title}</strong>
-                  <span style={styles.asset}>
-                    {Number(tier.min_amount).toLocaleString()}+ {tier.asset_type}
-                    {formatNaira(tier.min_amount) && (
-                      <span style={styles.nairaTier} title="Approximate NGN value">
-                        {' '}
-                        (≈ ₦{formatNaira(tier.min_amount)} approx.)
-                      </span>
-                    )}
-                  </span>
-                </div>
-                {tier.description && (
-                  <p style={{ ...styles.small, marginTop: '0.5rem', lineHeight: 1.5 }}>
-                    {tier.description}
-                  </p>
-                )}
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    gap: '0.75rem',
-                    flexWrap: 'wrap',
-                    marginTop: '0.75rem',
-                  }}
-                >
-                  {tier.estimated_delivery && (
-                    <span style={styles.small}>
-                      Estimated delivery: {new Date(tier.estimated_delivery).toLocaleDateString()}
-                    </span>
-                  )}
-                  <span style={{ ...styles.small, fontWeight: 700, marginLeft: 'auto' }}>
-                    {tier.sold_out
-                      ? 'Sold out'
-                      : tier.remaining === null || tier.remaining === undefined
-                        ? 'Unlimited backers'
-                        : `${Number(tier.remaining).toLocaleString()} remaining`}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
+      {/* Campaign Funding Progress Card */}
       <div style={styles.card}>
         <div style={styles.amounts}>
           <div>
@@ -1903,18 +934,39 @@ export default function Campaign() {
           </div>
         )}
 
-        {user && campaign.status === 'active' && (
-          <RecurringPledgeForm
-            campaignId={id}
-            asset={campaign.asset_type}
-            walletType={user.wallet_type}
-            onSubscribed={() => setContributed((prev) => !prev)}
-          />
-        )}
-
         {campaign.status === 'active' && (
           <div style={{ marginTop: '1.5rem' }}>
             <PoolManager campaignId={id} campaignTitle={campaign.title} />
+          </div>
+        )}
+
+        {user && cloneError && (
+          <div
+            className="alert alert--error"
+            role="alert"
+            style={{ marginTop: '0.75rem', display: 'grid', gap: '0.5rem' }}
+          >
+            <strong>{t('campaign.cloneFailed')}</strong>
+            <span style={{ fontSize: '0.85rem' }}>{cloneError}</span>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ fontSize: '0.85rem' }}
+                onClick={handleClone}
+                disabled={cloneBusy}
+              >
+                {t('campaign.retryClone')}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ fontSize: '0.85rem' }}
+                onClick={() => setCloneError('')}
+              >
+                {t('common.dismiss')}
+              </button>
+            </div>
           </div>
         )}
 
@@ -1924,232 +976,23 @@ export default function Campaign() {
             className="btn-secondary"
             style={{ ...styles.cta, marginTop: '0.75rem' }}
             onClick={handleClone}
+            disabled={cloneBusy}
+            aria-busy={cloneBusy}
           >
-            Clone campaign
+            {cloneBusy ? t('campaign.cloning') : t('campaign.cloneCampaign')}
           </button>
         )}
       </div>
 
-      <div
-        data-no-print
-        style={{
-          display: 'flex',
-          gap: '0.65rem',
-          marginBottom: '1.75rem',
-          flexWrap: 'wrap',
-        }}
-      >
-        {navigator.share && (
-          <button
-            type="button"
-            className="btn-secondary"
-            style={{
-              flex: 1,
-              fontSize: '0.85rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.5rem',
-            }}
-            onClick={async () => {
-              try {
-                api.trackShare(campaign.id, 'native').catch(() => {});
-                await navigator.share({
-                  title: campaign.title,
-                  text: campaign.description,
-                  url: referralUrl || window.location.href,
-                });
-              } catch (err) {
-                if (err.name !== 'AbortError') {
-                  toast?.('Could not share this campaign. Please try again.', 'error');
-                  Sentry.captureException(err);
-                }
-              }
-            }}
-          >
-            Share
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn-secondary"
-          style={{
-            flex: 1,
-            fontSize: '0.85rem',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '0.5rem',
-          }}
-          onClick={() => {
-            api.trackShare(campaign.id, 'twitter').catch(() => {});
-            const shareUrl = referralUrl || window.location.href;
-            const pct = Math.min(
-              100,
-              (campaign.raised_amount / campaign.target_amount) * 100
-            ).toFixed(1);
-            const daysLeft = Math.max(
-              0,
-              Math.ceil((new Date(campaign.end_date) - new Date()) / (1000 * 60 * 60 * 24))
-            );
-            const text = encodeURIComponent(
-              `Back ${campaign.title} on CrowdPay — ${pct}% funded, ${daysLeft} days left. Built on Stellar. ${shareUrl} #Stellar #CrowdPay`
-            );
-            window.open(`https://twitter.com/intent/tweet?text=${text}`, '_blank');
-          }}
-          aria-label="Share on X"
-        >
-          Share on X
-        </button>
-        <button
-          type="button"
-          className="btn-secondary"
-          style={{
-            flex: 1,
-            fontSize: '0.85rem',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '0.5rem',
-          }}
-          onClick={() => {
-            api.trackShare(campaign.id, 'whatsapp').catch(() => {});
-            const shareUrl = referralUrl || window.location.href;
-            const pct = Math.min(
-              100,
-              (campaign.raised_amount / campaign.target_amount) * 100
-            ).toFixed(1);
-            const text = encodeURIComponent(
-              `Hey! Check out this campaign on CrowdPay: ${campaign.title}. They're ${pct}% funded and need your help. ${shareUrl}`
-            );
-            window.open(`https://wa.me/?text=${text}`, '_blank');
-          }}
-          aria-label="Share on WhatsApp"
-        >
-          WhatsApp
-        </button>
-        <button
-          type="button"
-          className="btn-secondary"
-          style={{
-            flex: 1,
-            fontSize: '0.85rem',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '0.5rem',
-          }}
-          onClick={() => {
-            api.trackShare(campaign.id, 'linkedin').catch(() => {});
-            const shareUrl = referralUrl || window.location.href;
-            const linkedInUrl = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`;
-            window.open(linkedInUrl, '_blank');
-          }}
-          aria-label="Share on LinkedIn"
-        >
-          LinkedIn
-        </button>
-        <button
-          type="button"
-          className="btn-secondary"
-          style={{
-            flex: 1,
-            fontSize: '0.85rem',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '0.5rem',
-          }}
-          onClick={() => {
-            api.trackShare(campaign.id, 'telegram').catch(() => {});
-            const shareUrl = referralUrl || window.location.href;
-            const text = encodeURIComponent(`Check out this campaign: ${campaign.title}`);
-            window.open(
-              `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${text}`,
-              '_blank'
-            );
-          }}
-          aria-label="Share on Telegram"
-        >
-          Telegram
-        </button>
-        <button
-          type="button"
-          className="btn-secondary"
-          style={{
-            flex: 1,
-            fontSize: '0.85rem',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '0.5rem',
-          }}
-          onClick={() => {
-            api.trackShare(campaign.id, 'discord').catch(() => {});
-            navigator.clipboard.writeText(referralUrl || window.location.href);
-            toast?.('Link copied! Paste it in Discord to share.', 'success');
-            setTimeout(() => window.open('https://discord.com/app', '_blank'), 1500);
-          }}
-          aria-label="Share on Discord"
-        >
-          Discord
-        </button>
-        <div style={{ position: 'relative', flex: 1 }}>
-          <button
-            type="button"
-            className="btn-secondary"
-            style={{
-              fontSize: '0.85rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.5rem',
-              width: '100%',
-              background: linkCopied ? 'var(--color-success-text)' : undefined,
-              borderColor: linkCopied ? 'var(--color-success-text)' : undefined,
-              color: linkCopied ? 'var(--color-bg)' : undefined,
-              transition: 'all 0.2s ease',
-            }}
-            onClick={() => {
-              api.trackShare(campaign.id, 'copy').catch(() => {});
-              navigator.clipboard.writeText(referralUrl || window.location.href);
-              setLinkCopied(true);
-              setTimeout(() => setLinkCopied(false), 2000);
-            }}
-          >
-            {linkCopied ? 'Copied!' : 'Copy link'}
-          </button>
+      {/* Social Sharing Bar */}
+      <CampaignShareBar campaign={campaign} referralUrl={referralUrl} toast={toast} />
 
-          <Link
-            to={`/campaigns/${campaign.id}/share`}
-            className="btn-secondary"
-            style={{
-              fontSize: '0.85rem',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '0.5rem',
-              width: '100%',
-              textDecoration: 'none',
-            }}
-          >
-            Share page &amp; referral link
-          </Link>
-        </div>
-      </div>
-
+      {/* Draft controls */}
       {user && campaign && isOwner && (
         <CampaignPublishControls campaign={campaign} isOwner={isOwner} navigate={navigate} />
       )}
 
-      {user && campaign && isOwner && (
-        <div data-no-print style={{ marginBottom: '1.75rem' }}>
-          <h2 style={styles.sectionTitle}>Referrals</h2>
-          <ReferralProgramSettings campaignId={campaign.id} />
-        </div>
-      )}
-
-      {/* Edit campaign — owner or editor */}
+      {/* Edit / Delete Buttons */}
       {user && campaign && canEditCampaign && (
         <div
           data-no-print
@@ -2170,7 +1013,7 @@ export default function Campaign() {
               justifyContent: 'center',
               gap: '0.5rem',
             }}
-            onClick={handleOpenEditModal}
+            onClick={() => setIsEditingCampaign(true)}
           >
             Edit Campaign
           </button>
@@ -2194,6 +1037,7 @@ export default function Campaign() {
         </div>
       )}
 
+      {/* Campaign Wallet Info & QR Code */}
       <div style={styles.walletInfo}>
         <span style={styles.walletLabel}>Campaign wallet</span>
         <code style={styles.walletKey}>{campaign.wallet_public_key}</code>
@@ -2219,25 +1063,16 @@ export default function Campaign() {
         )}
       </div>
 
-      <details style={{ ...styles.card, marginTop: '-0.75rem' }}>
-        <summary style={styles.embedSummary}>Embed on your site</summary>
-        <pre style={{ ...styles.embedCode, marginTop: '0.75rem' }}>{widgetEmbedCode}</pre>
-        <button
-          type="button"
-          onClick={() => {
-            navigator.clipboard.writeText(widgetEmbedCode).then(() => {
-              setEmbedCopied(true);
-              setTimeout(() => setEmbedCopied(false), 2000);
-            });
-          }}
-          className="btn-secondary"
-          style={{ marginTop: '0.75rem', fontSize: '0.85rem', minHeight: 'auto' }}
-        >
-          {embedCopied ? 'Copied!' : 'Copy snippet'}
-        </button>
-      </details>
+      {/* Embed Section */}
+      <CampaignEmbedSection
+        campaignId={campaign.id}
+        widgetEmbedCode={widgetEmbedCode}
+        fullEmbedCode={fullEmbedCode}
+        badgeMarkdown={badgeMarkdown}
+        canPostUpdate={canPostUpdate}
+      />
 
-      {/* Report a problem — visible to contributors who have backed this campaign */}
+      {/* Report a problem */}
       {user &&
         contributions?.some((c) => c.sender_public_key) &&
         campaign.creator_id !== user.id && (
@@ -2261,300 +1096,26 @@ export default function Campaign() {
                   textDecoration: 'underline',
                 }}
               >
-                ⚠ Report a problem with this campaign
+                Report a problem with this campaign
               </button>
             )}
           </div>
         )}
-      {canPostUpdate && (
-        <div style={styles.card} data-no-print>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '1rem',
-            }}
-          >
-            <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>Embed this campaign</h3>
-            <button
-              type="button"
-              aria-expanded={showEmbedSection}
-              onClick={() => setShowEmbedSection(!showEmbedSection)}
-              style={{
-                background: 'transparent',
-                color: 'var(--color-accent)',
-                border: '1px solid var(--color-accent)',
-                padding: '0.4rem 0.8rem',
-                fontSize: '0.85rem',
-                minHeight: 'auto',
-              }}
-            >
-              {showEmbedSection ? 'Hide' : 'Show'}
-            </button>
-          </div>
 
-          {showEmbedSection && (
-            <>
-              <p
-                style={{
-                  fontSize: '0.85rem',
-                  color: 'var(--color-text-hint)',
-                  marginBottom: '1rem',
-                  lineHeight: 1.5,
-                }}
-              >
-                Add this embed code to your website or blog to display a live funding widget for
-                this campaign.
-              </p>
-
-              <div style={{ marginBottom: '1rem' }}>
-                <label
-                  style={{
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                    color: 'var(--color-text-hint)',
-                    display: 'block',
-                    marginBottom: '0.5rem',
-                  }}
-                >
-                  Compact widget (iframe)
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <pre style={styles.embedCode}>{widgetEmbedCode}</pre>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(widgetEmbedCode).then(() => {
-                        setEmbedCopied(true);
-                        setTimeout(() => setEmbedCopied(false), 2000);
-                      });
-                    }}
-                    style={{
-                      position: 'absolute',
-                      top: '0.5rem',
-                      right: '0.5rem',
-                      background: embedCopied ? 'var(--color-success-text)' : 'var(--color-accent)',
-                      color: '#fff',
-                      padding: '0.4rem 0.8rem',
-                      fontSize: '0.8rem',
-                      minHeight: 'auto',
-                    }}
-                  >
-                    {embedCopied ? 'Copied!' : 'Copy'}
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '1rem' }}>
-                <label
-                  style={{
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                    color: 'var(--color-text-hint)',
-                    display: 'block',
-                    marginBottom: '0.5rem',
-                  }}
-                >
-                  Full embed (iframe)
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <pre style={styles.embedCode}>{fullEmbedCode}</pre>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(fullEmbedCode).then(() => {
-                        setEmbedCopied(true);
-                        setTimeout(() => setEmbedCopied(false), 2000);
-                      });
-                    }}
-                    style={{
-                      position: 'absolute',
-                      top: '0.5rem',
-                      right: '0.5rem',
-                      background: embedCopied ? 'var(--color-success-text)' : 'var(--color-accent)',
-                      color: '#fff',
-                      padding: '0.4rem 0.8rem',
-                      fontSize: '0.8rem',
-                      minHeight: 'auto',
-                    }}
-                  >
-                    {embedCopied ? 'Copied!' : 'Copy'}
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '1rem' }}>
-                <label
-                  style={{
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                    color: 'var(--color-text-hint)',
-                    display: 'block',
-                    marginBottom: '0.5rem',
-                  }}
-                >
-                  README badge (markdown)
-                </label>
-                <div style={{ position: 'relative' }}>
-                  <pre style={styles.embedCode}>{badgeMarkdown}</pre>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard.writeText(badgeMarkdown).then(() => {
-                        setBadgeCopied(true);
-                        setTimeout(() => setBadgeCopied(false), 2000);
-                      });
-                    }}
-                    style={{
-                      position: 'absolute',
-                      top: '0.5rem',
-                      right: '0.5rem',
-                      background: badgeCopied ? 'var(--color-success-text)' : 'var(--color-accent)',
-                      color: '#fff',
-                      padding: '0.4rem 0.8rem',
-                      fontSize: '0.8rem',
-                      minHeight: 'auto',
-                    }}
-                  >
-                    {badgeCopied ? 'Copied!' : 'Copy'}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  style={{
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                    color: 'var(--color-text-hint)',
-                    display: 'block',
-                    marginBottom: '0.5rem',
-                  }}
-                >
-                  Preview
-                </label>
-                <div style={styles.embedPreview}>
-                  <iframe
-                    src={`/widget/campaigns/${campaign.id}`}
-                    width="100%"
-                    height="140"
-                    frameBorder="0"
-                    title="Campaign widget preview"
-                    style={{
-                      border: '1px solid var(--color-border-light)',
-                      borderRadius: '6px',
-                    }}
-                  />
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {token && (
-        <div id="withdrawals" data-no-print>
-          <WithdrawalsSection
-            campaign={campaign}
-            milestones={milestones}
-            user={user}
-            token={token}
-            onReleased={() => {
-              api
-                .getCampaign(id)
-                .then(setCampaign)
-                .catch(() => {});
-              api
-                .getMilestones(id)
-                .then(setMilestones)
-                .catch(() => {});
-            }}
-          />
-        </div>
-      )}
-
-      <TransactionHistory
-        campaignId={campaign.id}
-        isCreator={!!(user?.id && campaign.creator_id === user.id)}
+      {/* About Tab: Milestones, Stretch Goals, Budget, Withdrawals, Survey */}
+      <CampaignAboutTab
+        campaign={campaign}
+        milestones={milestones}
+        setMilestones={setMilestones}
+        stretchGoals={stretchGoals}
+        user={user}
+        token={token}
+        canEditCampaign={canEditCampaign}
+        canManageTeam={canManageTeam}
+        setCampaign={setCampaign}
       />
 
-      <WithdrawalHistoryTimeline campaignId={campaign.id} token={token} />
-
-      <MilestoneTracker milestones={milestones} assetType={campaign.asset_type} />
-      <MilestoneVotePanel milestones={milestones} />
-
-      <SponsorMatchingPanel campaignId={campaign.id} campaignStatus={campaign.status} user={user} />
-
-      <BudgetBreakdown
-        campaignId={campaign.id}
-        targetAmount={campaign.target_amount}
-        disabled={!canEditCampaign}
-      />
-
-      {/* Stretch Goals (#585) */}
-      {stretchGoals.length > 0 && (
-        <div className="campaign-card" style={{ marginBottom: '1.5rem' }}>
-          <h3 style={{ margin: '0 0 0.75rem', fontSize: '1rem', fontWeight: 700 }}>
-            🚀 Stretch Goals
-          </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-            {stretchGoals.map((goal) => {
-              const reached = Number(campaign.raised_amount) >= Number(goal.amount);
-              return (
-                <div
-                  key={goal.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: '0.75rem',
-                    padding: '0.65rem 0.9rem',
-                    borderRadius: 8,
-                    border: `1px solid ${reached ? 'var(--color-success, #22c55e)' : 'var(--color-border)'}`,
-                    background: reached ? 'var(--color-success-bg, #f0fdf4)' : 'transparent',
-                  }}
-                >
-                  <span style={{ fontSize: '1.1rem', flexShrink: 0 }}>{reached ? '✅' : '🎯'}</span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <strong style={{ fontSize: '0.9rem' }}>{goal.title}</strong>
-                      <span
-                        style={{
-                          fontSize: '0.8rem',
-                          color: 'var(--color-text-hint)',
-                          fontWeight: 600,
-                          flexShrink: 0,
-                        }}
-                      >
-                        {Number(goal.amount).toLocaleString()} {campaign.asset_type}
-                      </span>
-                    </div>
-                    {goal.description && (
-                      <p
-                        style={{
-                          margin: '0.2rem 0 0',
-                          fontSize: '0.82rem',
-                          color: 'var(--color-text-secondary)',
-                        }}
-                      >
-                        {goal.description}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {/* Team / Analytics Manager Tabs */}
       {canManageTeam && (
         <div style={{ marginBottom: '2rem' }} data-no-print>
           <div
@@ -2608,659 +1169,43 @@ export default function Campaign() {
             )}
           </div>
 
-          {activeTab !== 'analytics' && (
-            <>
-              <h2 style={styles.sectionTitle}>Team</h2>
-
-              {/* Team fundraising pages (#952): aggregated member campaigns */}
-              <div className="campaign-card" style={{ marginBottom: '1.5rem' }}>
-                <strong style={{ display: 'block', marginBottom: '0.75rem' }}>
-                  Fundraising teams
-                </strong>
-                <TeamCampaignsSection campaignId={campaign.id} canManage={isOwner} />
-              </div>
-
-              <div
-                className="campaign-card"
-                style={{ marginBottom: '1.5rem', fontSize: '0.85rem' }}
-              >
-                <strong style={{ display: 'block', marginBottom: '0.5rem' }}>
-                  Role permissions
-                </strong>
-                <ul style={{ margin: 0, paddingLeft: '1.1rem', color: 'var(--color-text-hint)' }}>
-                  <li>
-                    <strong>Owner</strong> — full control: manage team, assign roles (including
-                    owner), edit content, post updates, withdraw funds.
-                  </li>
-                  <li>
-                    <strong>Manager</strong> — invite members, post updates, submit milestones, view
-                    analytics.
-                  </li>
-                  <li>
-                    <strong>Editor</strong> — edit campaign content.
-                  </li>
-                  <li>
-                    <strong>Viewer</strong> — read-only access to analytics.
-                  </li>
-                </ul>
-              </div>
-              <div className="campaign-card" style={{ marginBottom: '1.5rem' }}>
-                <strong style={{ marginBottom: '0.75rem', display: 'block' }}>
-                  Invite Team Member
-                </strong>
-                <form
-                  onSubmit={handleInviteSubmit}
-                  style={{
-                    display: 'flex',
-                    gap: '0.75rem',
-                    flexWrap: 'wrap',
-                    alignItems: 'flex-end',
-                  }}
-                >
-                  <div style={{ flex: '1 1 250px' }}>
-                    <label
-                      style={{
-                        fontSize: '0.85rem',
-                        color: 'var(--color-text-hint)',
-                        display: 'block',
-                        marginBottom: '0.25rem',
-                      }}
-                    >
-                      Email
-                    </label>
-                    <input
-                      type="email"
-                      placeholder="member@example.com"
-                      value={inviteForm.email}
-                      onChange={(e) => setInviteForm((s) => ({ ...s, email: e.target.value }))}
-                      required
-                      style={{ width: '100%' }}
-                    />
-                  </div>
-                  <div style={{ width: '140px' }}>
-                    <label
-                      style={{
-                        fontSize: '0.85rem',
-                        color: 'var(--color-text-hint)',
-                        display: 'block',
-                        marginBottom: '0.25rem',
-                      }}
-                    >
-                      Role
-                    </label>
-                    <select
-                      value={inviteForm.role}
-                      onChange={(e) => setInviteForm((s) => ({ ...s, role: e.target.value }))}
-                      style={{ width: '100%', padding: '0.5rem' }}
-                    >
-                      <option value="viewer">Viewer</option>
-                      <option value="editor">Editor</option>
-                      <option value="manager">Manager</option>
-                      {canChangeRoles && <option value="owner">Owner</option>}
-                    </select>
-                  </div>
-                  <button
-                    type="submit"
-                    className="btn-primary"
-                    disabled={inviteBusy}
-                    style={{ height: '38px' }}
-                  >
-                    {inviteBusy ? 'Sending…' : 'Invite'}
-                  </button>
-                </form>
-                {inviteError && (
-                  <p className="alert alert--error" style={{ marginTop: '0.75rem' }}>
-                    {inviteError}
-                  </p>
-                )}
-                {inviteSuccess && (
-                  <p className="alert alert--success" style={{ marginTop: '0.75rem' }}>
-                    Invitation sent!
-                  </p>
-                )}
-              </div>
-
-              {pendingInvites.length > 0 && (
-                <div className="campaign-card" style={{ marginBottom: '1.5rem' }}>
-                  <strong style={{ marginBottom: '0.75rem', display: 'block' }}>
-                    Pending Invitations
-                  </strong>
-                  <div style={{ display: 'grid', gap: '0.75rem' }}>
-                    {pendingInvites.map((member) => (
-                      <div
-                        key={member.id}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '1rem',
-                          flexWrap: 'wrap',
-                          borderBottom: '1px solid var(--color-border-lighter)',
-                          paddingBottom: '0.5rem',
-                        }}
-                      >
-                        <div>
-                          <span style={{ fontWeight: 600 }}>{member.email}</span>
-                          <span
-                            style={{
-                              marginLeft: '0.5rem',
-                              fontSize: '0.75rem',
-                              fontWeight: 700,
-                              textTransform: 'uppercase',
-                              color: 'var(--color-warning-text)',
-                              background: 'var(--color-warning-bg)',
-                              padding: '0.15rem 0.45rem',
-                              borderRadius: '4px',
-                            }}
-                          >
-                            {member.role}
-                          </span>
-                          {member.invite_expires_at && (
-                            <div
-                              style={{
-                                fontSize: '0.75rem',
-                                color: 'var(--color-text-hint)',
-                                marginTop: '0.25rem',
-                              }}
-                            >
-                              Expires {new Date(member.invite_expires_at).toLocaleDateString()}
-                            </div>
-                          )}
-                        </div>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => handleResendInvite(member.id)}
-                            style={{ padding: '0.25rem 0.5rem', fontSize: '0.85rem' }}
-                          >
-                            Resend
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => handleCancelInvite(member.id)}
-                            style={{
-                              padding: '0.25rem 0.5rem',
-                              fontSize: '0.85rem',
-                              color: 'var(--color-status-error)',
-                              borderColor: 'var(--color-status-error)',
-                            }}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="campaign-card">
-                <strong style={{ marginBottom: '0.75rem', display: 'block' }}>Team Members</strong>
-                {acceptedMembers.length === 0 ? (
-                  <p style={{ color: 'var(--color-text-muted)' }}>No accepted team members yet.</p>
-                ) : (
-                  <div style={{ display: 'grid', gap: '0.75rem' }}>
-                    {acceptedMembers.map((member) => (
-                      <div
-                        key={member.id}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '1rem',
-                          borderBottom: '1px solid var(--color-border-lighter)',
-                          paddingBottom: '0.5rem',
-                        }}
-                      >
-                        <div>
-                          <span style={{ fontWeight: 600 }}>{member.email}</span>
-                          {member.user_name && (
-                            <span
-                              style={{
-                                color: 'var(--color-text-hint)',
-                                fontSize: '0.85rem',
-                                marginLeft: '0.5rem',
-                              }}
-                            >
-                              ({member.user_name})
-                            </span>
-                          )}
-                          <span
-                            style={{
-                              marginLeft: '0.5rem',
-                              fontSize: '0.75rem',
-                              fontWeight: 700,
-                              textTransform: 'uppercase',
-                              color: 'var(--color-accent)',
-                              background: 'var(--color-accent-bg, rgba(99,102,241,0.1))',
-                              padding: '0.15rem 0.45rem',
-                              borderRadius: '4px',
-                            }}
-                          >
-                            {member.role}
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            display: 'flex',
-                            gap: '0.5rem',
-                            alignItems: 'center',
-                          }}
-                        >
-                          {canChangeRoles && member.user_id ? (
-                            <select
-                              value={member.role}
-                              onChange={(e) => handleRoleChange(member.user_id, e.target.value)}
-                              disabled={String(member.user_id) === String(user?.id)}
-                              style={{ padding: '0.25rem', fontSize: '0.85rem' }}
-                            >
-                              <option value="viewer">Viewer</option>
-                              <option value="editor">Editor</option>
-                              <option value="manager">Manager</option>
-                              <option value="owner">Owner</option>
-                            </select>
-                          ) : (
-                            <span style={{ fontSize: '0.85rem', color: 'var(--color-text-hint)' }}>
-                              {member.role}
-                            </span>
-                          )}
-                          {(canChangeRoles || String(member.user_id) === String(user?.id)) &&
-                            member.user_id && (
-                              <button
-                                className="btn-secondary"
-                                onClick={() => handleRemoveMember(member.user_id)}
-                                disabled={
-                                  canChangeRoles &&
-                                  String(member.user_id) === String(user?.id) &&
-                                  member.role === 'owner'
-                                }
-                                style={{
-                                  padding: '0.25rem 0.5rem',
-                                  fontSize: '0.85rem',
-                                  color: 'var(--color-status-error)',
-                                  borderColor: 'var(--color-status-error)',
-                                }}
-                              >
-                                {String(member.user_id) === String(user?.id) ? 'Leave' : 'Remove'}
-                              </button>
-                            )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </>
-          )}
-        </div>
-      )}
-
-      {canViewAnalytics && !canManageTeam && activeTab !== 'analytics' && (
-        <div style={{ marginBottom: '1rem' }} data-no-print>
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => setActiveTab('analytics')}
-            style={{ fontSize: '0.85rem' }}
-          >
-            View Analytics
-          </button>
-        </div>
-      )}
-
-      <h2 style={styles.sectionTitle}>Updates ({updates.length})</h2>
-      {canPostUpdate && (
-        <form
-          onSubmit={submitUpdate}
-          className="campaign-card"
-          style={{ marginBottom: '1rem' }}
-          data-no-print
-        >
-          <strong style={{ marginBottom: '0.5rem', display: 'block' }}>
-            {editingUpdateId ? 'Edit update' : 'Post update'}
-          </strong>
-          <label htmlFor="update-title" className="sr-only">
-            Update title
-          </label>
-          <input
-            id="update-title"
-            placeholder="Update title"
-            value={updateForm.title}
-            onChange={(e) => setUpdateForm((s) => ({ ...s, title: e.target.value }))}
-            required
-            style={{ marginBottom: '0.5rem' }}
-          />
-          <label htmlFor="update-body" className="sr-only">
-            Update body
-          </label>
-          <textarea
-            id="update-body"
-            placeholder="Write markdown update..."
-            value={updateForm.body}
-            onChange={(e) => setUpdateForm((s) => ({ ...s, body: e.target.value }))}
-            rows={4}
-            required
-          />
-          <div
-            aria-live="polite"
-            style={{
-              fontSize: '0.8rem',
-              marginTop: '0.25rem',
-              textAlign: 'right',
-              color:
-                updateForm.body.length > UPDATE_BODY_MAX
-                  ? 'var(--color-status-error)'
-                  : updateForm.body.length >= UPDATE_BODY_WARN_THRESHOLD
-                    ? 'var(--color-status-warning, var(--color-status-error))'
-                    : 'var(--color-text-hint)',
-            }}
-          >
-            {UPDATE_BODY_MAX - updateForm.body.length} characters left
-          </div>
-          {updatesError && (
-            <div
-              style={{
-                color: 'var(--color-status-error)',
-                fontSize: '0.85rem',
-                marginTop: '0.5rem',
-              }}
-            >
-              {updatesError}
-            </div>
-          )}
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button type="submit" className="btn-primary" disabled={updateBusy}>
-              {updateBusy ? 'Saving...' : editingUpdateId ? 'Save changes' : 'Post'}
-            </button>
-            {editingUpdateId && (
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => {
-                  setEditingUpdateId(null);
-                  setUpdateForm({ title: '', body: '' });
-                  setUpdatesError('');
-                }}
-              >
-                Cancel
-              </button>
-            )}
-          </div>
-        </form>
-      )}
-      {updates.map((update) => (
-        <article key={update.id} className="campaign-card">
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              gap: '0.5rem',
-              flexWrap: 'wrap',
-            }}
-          >
-            <strong>{update.title}</strong>
-            <span
-              style={{
-                color: 'var(--color-text-hint)',
-                fontSize: '0.85rem',
-              }}
-            >
-              {update.author_name} • <RelativeTime date={update.created_at} />
-            </span>
-          </div>
-          <div
-            style={{
-              marginTop: '0.5rem',
-              color: 'var(--color-text-primary)',
-              lineHeight: 1.5,
-            }}
-            dangerouslySetInnerHTML={{
-              __html: DOMPurify.sanitize(markdownToHtml(update.body)),
-            }}
-          />
-        </article>
-      ))}
-
-      <div style={{ marginTop: '2rem', marginBottom: '2rem' }} data-no-print>
-        <CampaignComments campaignId={campaign.id} campaign={campaign} />
-      </div>
-
-      {/* Beneficiary outcome survey (#960) and per-campaign communication
-          preferences (#961). The creator/manager sees the editor, everybody
-          else sees the backer panel. */}
-      <div style={{ marginBottom: '2rem' }} data-no-print>
-        {canManageTeam ? (
-          <OutcomeSurveyEditor campaignId={campaign.id} />
-        ) : (
-          <OutcomeSurveyPanel campaignId={campaign.id} canRespond={Boolean(user)} />
-        )}
-      </div>
-
-      {user && !canManageTeam && (
-        <div style={{ marginBottom: '2rem' }} data-no-print>
-          <CampaignCommunicationPreferences campaignId={campaign.id} />
-        </div>
-      )}
-
-      {/* Analytics Section */}
-      {canViewAnalytics && (canManageTeam ? activeTab === 'analytics' : true) && (
-        <div style={{ marginBottom: '2rem' }}>
-          <h2 style={styles.sectionTitle}>Analytics</h2>
-
-          <div
-            role="tablist"
-            style={{
-              display: 'flex',
-              gap: '0.5rem',
-              marginBottom: '1rem',
-              borderBottom: '1px solid var(--color-border-light)',
-              paddingBottom: '0.75rem',
-            }}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={analyticsTab === 'overview'}
-              onClick={() => setAnalyticsTab('overview')}
-              style={{
-                background: analyticsTab === 'overview' ? 'var(--color-accent)' : 'transparent',
-                color:
-                  analyticsTab === 'overview' ? 'var(--color-bg)' : 'var(--color-text-primary)',
-                border: '1px solid var(--color-border-light)',
-                borderRadius: '6px',
-                padding: '0.4rem 0.9rem',
-                fontWeight: 600,
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-              }}
-            >
-              Overview
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={analyticsTab === 'backers'}
-              onClick={() => setAnalyticsTab('backers')}
-              style={{
-                background: analyticsTab === 'backers' ? 'var(--color-accent)' : 'transparent',
-                color: analyticsTab === 'backers' ? 'var(--color-bg)' : 'var(--color-text-primary)',
-                border: '1px solid var(--color-border-light)',
-                borderRadius: '6px',
-                padding: '0.4rem 0.9rem',
-                fontWeight: 600,
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-              }}
-            >
-              Backers
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={analyticsTab === 'referrals'}
-              onClick={() => setAnalyticsTab('referrals')}
-              style={{
-                background: analyticsTab === 'referrals' ? 'var(--color-accent)' : 'transparent',
-                color:
-                  analyticsTab === 'referrals' ? 'var(--color-bg)' : 'var(--color-text-primary)',
-                border: '1px solid var(--color-border-light)',
-                borderRadius: '6px',
-                padding: '0.4rem 0.9rem',
-                fontWeight: 600,
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-              }}
-            >
-              Referrals
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={analyticsTab === 'treasury'}
-              onClick={() => setAnalyticsTab('treasury')}
-              style={{
-                background: analyticsTab === 'treasury' ? 'var(--color-accent)' : 'transparent',
-                color:
-                  analyticsTab === 'treasury' ? 'var(--color-bg)' : 'var(--color-text-primary)',
-                border: '1px solid var(--color-border-light)',
-                borderRadius: '6px',
-                padding: '0.4rem 0.9rem',
-                fontWeight: 600,
-                fontSize: '0.85rem',
-                cursor: 'pointer',
-              }}
-            >
-              Treasury
-            </button>
-          </div>
-
-          {analyticsTab === 'overview' && (
-            <>
-              {!analytics?.dailyTotals || analytics.dailyTotals.length === 0 ? (
-                <p style={{ color: 'var(--color-text-muted)' }}>No analytics data available yet.</p>
-              ) : (
-                <div style={{ display: 'grid', gap: '1.5rem' }}>
-                  <div className="campaign-card">
-                    <strong style={{ display: 'block', marginBottom: '1rem' }}>
-                      Contributions (Last 30 Days)
-                    </strong>
-
-                    <svg
-                      width="100%"
-                      height={150}
-                      viewBox={`0 0 600 150`}
-                      preserveAspectRatio="none"
-                    >
-                      {analytics.dailyTotals.map((day, i) => {
-                        const maxAmount = Math.max(
-                          ...analytics.dailyTotals.map((d) => Number(d.total_amount) || 0),
-                          1
-                        );
-                        const barWidth = 600 / Math.max(analytics.dailyTotals.length, 1);
-                        const barHeight = Math.max(5, (Number(day.total_amount) / maxAmount) * 150);
-                        const y = 150 - barHeight;
-                        const x = i * barWidth;
-                        return (
-                          <g key={i}>
-                            <title>{`${new Date(day.day).toLocaleDateString()}: ${day.total_amount} ${day.asset}`}</title>
-                            <rect
-                              x={x}
-                              y={y}
-                              width={Math.max(barWidth - 2, 2)}
-                              height={barHeight}
-                              fill="var(--color-accent)"
-                              rx="2"
-                            />
-                          </g>
-                        );
-                      })}
-                    </svg>
-                  </div>
-
-                  <div className="campaign-card">
-                    <strong style={{ display: 'block', marginBottom: '1rem' }}>
-                      Asset Breakdown
-                    </strong>
-                    {analytics.assetBreakdown.map((asset) => (
-                      <div
-                        key={asset.paid_with}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          marginBottom: '0.5rem',
-                        }}
-                      >
-                        <span>{asset.paid_with}</span>
-                        <strong>{asset.total_sent}</strong>
-                      </div>
-                    ))}
-                  </div>
-
-                  <div className="campaign-card">
-                    <strong style={{ display: 'block', marginBottom: '1rem' }}>
-                      Top Contributors
-                    </strong>
-                    {analytics.topContributors.map((c, i) => (
-                      <div
-                        key={i}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          marginBottom: '0.5rem',
-                          fontFamily: 'monospace',
-                        }}
-                      >
-                        <span>
-                          {c.sender_public_key.slice(0, 4)}...
-                          {c.sender_public_key.slice(-4)}
-                        </span>
-                        <span>
-                          {c.total} ({c.times} contributions)
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
-          {analyticsTab === 'backers' && (
-            <React.Suspense
-              fallback={
-                <p style={{ color: 'var(--color-text-muted)' }}>Loading backer insights...</p>
-              }
-            >
-              {analyticsBackersLoading ? (
-                <p style={{ color: 'var(--color-text-muted)' }}>Loading backer insights...</p>
-              ) : (
-                <BackerInsightsCard data={backersAnalytics} assetType={campaign.asset_type} />
-              )}
-            </React.Suspense>
-          )}
-
-          {analyticsTab === 'referrals' && (
-            <CampaignReferralsTab campaignId={campaign.id} assetType={campaign.asset_type} />
-          )}
-
-          {analyticsTab === 'treasury' && (
-            <TreasuryPanel
-              campaignId={campaign.id}
-              assetType={campaign.asset_type}
-              isAuditor={
-                Boolean(campaign.auditor_public_key) &&
-                campaign.auditor_public_key === user?.wallet_public_key
-              }
+          {activeTab === 'team' && (
+            <CampaignTeamTab
+              campaign={campaign}
+              isOwner={isOwner}
+              canChangeRoles={canChangeRoles}
+              user={user}
+              inviteForm={inviteForm}
+              setInviteForm={setInviteForm}
+              inviteBusy={inviteBusy}
+              inviteError={inviteError}
+              inviteSuccess={inviteSuccess}
+              handleInviteSubmit={handleInviteSubmit}
+              pendingInvites={pendingInvites}
+              acceptedMembers={acceptedMembers}
+              handleResendInvite={handleResendInvite}
+              handleCancelInvite={handleCancelInvite}
+              handleRoleChange={handleRoleChange}
+              handleRemoveMember={handleRemoveMember}
             />
           )}
         </div>
       )}
 
+      {/* Analytics Section */}
+      {canViewAnalytics && (canManageTeam ? activeTab === 'analytics' : true) && (
+        <CampaignAnalyticsTab
+          campaign={campaign}
+          user={user}
+          analytics={analytics}
+          analyticsTab={analyticsTab}
+          setAnalyticsTab={setAnalyticsTab}
+          backersAnalytics={backersAnalytics}
+          analyticsBackersLoading={analyticsBackersLoading}
+        />
+      )}
+
+      {/* Referral Leaderboard */}
       {isOwner && referralLeaderboard && referralLeaderboard.length > 0 && (
         <div style={{ marginBottom: '2rem' }}>
           <h2 style={styles.sectionTitle}>Referral Leaderboard</h2>
@@ -3306,63 +1251,42 @@ export default function Campaign() {
         </div>
       )}
 
-      <h2 style={styles.sectionTitle}>
-        Backer Wall {contributions !== null ? `(${totalContributions})` : ''}
-        {isLive && (
-          <span style={styles.liveIndicator} title="Live updates active">
-            <span style={styles.liveDot} />
-            Live
-          </span>
-        )}
-      </h2>
+      {/* Updates Tab */}
+      <CampaignUpdatesTab
+        updates={updates}
+        canPostUpdate={canPostUpdate}
+        submitUpdate={submitUpdate}
+        editingUpdateId={editingUpdateId}
+        setEditingUpdateId={setEditingUpdateId}
+        updateForm={updateForm}
+        setUpdateForm={setUpdateForm}
+        updateBusy={updateBusy}
+        updatesError={updatesError}
+        setUpdatesError={setUpdatesError}
+        deleteUpdate={deleteUpdate}
+        startEditUpdate={startEditUpdate}
+        maxBodyLength={UPDATE_BODY_MAX}
+        warnThreshold={UPDATE_BODY_WARN_THRESHOLD}
+      />
 
-      {contributions === null ? (
-        <ContributionListSkeleton />
-      ) : contributions.length === 0 ? (
-        <div style={styles.emptyBackers}>
-          <p>Be the first to back this!</p>
-          <p
-            style={{
-              fontSize: '0.9rem',
-              color: 'var(--color-text-secondary)',
-              marginTop: '0.25rem',
-            }}
-          >
-            Every contribution counts towards making this goal a reality.
-          </p>
-        </div>
-      ) : (
-        <>
-          <div style={styles.list} className="contributions-list">
-            {contributions.map((c) => (
-              <ContributionRow key={c.id} c={c} />
-            ))}
-          </div>
-          {totalContributions > 10 && (
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'center',
-                marginTop: '1rem',
-              }}
-            >
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => setShowAll((prev) => !prev)}
-                style={{
-                  padding: '0.5rem 1.5rem',
-                  fontSize: '0.9rem',
-                  cursor: 'pointer',
-                }}
-              >
-                {showAll ? 'Show less' : `Show all (${totalContributions})`}
-              </button>
-            </div>
-          )}
-        </>
-      )}
+      {/* Campaign Data Room */}
+      <div style={{ marginTop: '2rem', marginBottom: '2rem' }} data-no-print>
+        <CampaignDataRoom campaignId={campaign.id} user={user} />
+      </div>
 
+      {/* Comments Tab */}
+      <CampaignCommentsTab campaignId={campaign.id} campaign={campaign} />
+
+      {/* Contributions Tab / Backer Wall */}
+      <CampaignContributionsTab
+        contributions={contributions}
+        totalContributions={totalContributions}
+        isLive={isLive}
+        showAll={showAll}
+        setShowAll={setShowAll}
+      />
+
+      {/* Modals & Dialogs */}
       {showModal && (
         <ContributeModal
           campaign={campaign}
@@ -3378,6 +1302,7 @@ export default function Campaign() {
           onSuccess={() => setContributed((v) => !v)}
         />
       )}
+
       {showDisputeModal && (
         <DisputeModal
           campaign={campaign}
@@ -3427,477 +1352,17 @@ export default function Campaign() {
         </div>
       )}
 
-      {/* Edit Campaign Modal */}
-      {isEditingCampaign && campaign && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="edit-campaign-title"
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(0, 0, 0, 0.5)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-          }}
-          onClick={handleCloseEditModal}
-        >
-          <div
-            ref={editModalRef}
-            style={{
-              background: 'var(--color-bg)',
-              borderRadius: '12px',
-              padding: '2rem',
-              maxWidth: '500px',
-              width: '90%',
-              maxHeight: '90vh',
-              overflowY: 'auto',
-              boxShadow: '0 20px 60px rgba(0, 0, 0, 0.3)',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2
-              id="edit-campaign-title"
-              style={{
-                marginTop: 0,
-                marginBottom: '1.5rem',
-                fontSize: '1.5rem',
-              }}
-            >
-              Edit Campaign
-            </h2>
+      <CampaignEditModal
+        isOpen={isEditingCampaign}
+        campaign={campaign}
+        onClose={() => setIsEditingCampaign(false)}
+        onSaved={refreshCampaign}
+        token={token}
+        milestones={milestones}
+        setMilestones={setMilestones}
+        currentLocale={currentLocale}
+      />
 
-            {editError && (
-              <p
-                style={{
-                  color: 'var(--color-status-error)',
-                  marginBottom: '1rem',
-                  padding: '0.75rem',
-                  background: 'var(--color-status-error-bg)',
-                  borderRadius: '6px',
-                }}
-              >
-                {editError}
-              </p>
-            )}
-
-            <div style={{ marginBottom: '1.5rem' }}>
-              <label
-                style={{
-                  display: 'block',
-                  fontWeight: 600,
-                  marginBottom: '0.5rem',
-                }}
-              >
-                Title
-              </label>
-              <input
-                type="text"
-                value={editFormData.title}
-                onChange={(e) => setEditFormData({ ...editFormData, title: e.target.value })}
-                maxLength={100}
-                style={{
-                  width: '100%',
-                  padding: '0.75rem',
-                  border: '1px solid var(--color-border-lightest)',
-                  borderRadius: '6px',
-                  fontSize: '1rem',
-                  boxSizing: 'border-box',
-                }}
-              />
-              <p
-                style={{
-                  fontSize: '0.85rem',
-                  color: 'var(--color-text-muted)',
-                  margin: '0.25rem 0 0',
-                }}
-              >
-                {editFormData.title.length}/100
-              </p>
-            </div>
-
-            <div style={{ marginBottom: '1.5rem' }}>
-              <label
-                style={{
-                  display: 'block',
-                  fontWeight: 600,
-                  marginBottom: '0.5rem',
-                }}
-              >
-                Description
-              </label>
-              <textarea
-                value={editFormData.description}
-                onChange={(e) =>
-                  setEditFormData({
-                    ...editFormData,
-                    description: e.target.value,
-                  })
-                }
-                maxLength={1000}
-                rows={5}
-                style={{
-                  width: '100%',
-                  padding: '0.75rem',
-                  border: '1px solid var(--color-border-lightest)',
-                  borderRadius: '6px',
-                  fontSize: '1rem',
-                  fontFamily: 'inherit',
-                  boxSizing: 'border-box',
-                }}
-              />
-              <p
-                style={{
-                  fontSize: '0.85rem',
-                  color: 'var(--color-text-muted)',
-                  margin: '0.25rem 0 0',
-                }}
-              >
-                {editFormData.description.length}/1000
-              </p>
-            </div>
-
-            <div style={{ marginBottom: '1.5rem' }}>
-              <label
-                style={{
-                  display: 'block',
-                  fontWeight: 600,
-                  marginBottom: '0.5rem',
-                }}
-              >
-                Deadline (optional)
-              </label>
-              <input
-                type="date"
-                value={editFormData.deadline}
-                onChange={(e) => setEditFormData({ ...editFormData, deadline: e.target.value })}
-                style={{
-                  width: '100%',
-                  padding: '0.75rem',
-                  border: '1px solid var(--color-border-lightest)',
-                  borderRadius: '6px',
-                  fontSize: '1rem',
-                  boxSizing: 'border-box',
-                }}
-              />
-            </div>
-
-            <div style={{ marginBottom: '1.5rem' }}>
-              <label
-                style={{
-                  display: 'block',
-                  fontWeight: 600,
-                  marginBottom: '0.5rem',
-                }}
-              >
-                Target Amount
-              </label>
-              <input
-                type="number"
-                value={editFormData.target_amount}
-                onChange={(e) =>
-                  setEditFormData({ ...editFormData, target_amount: e.target.value })
-                }
-                min="0"
-                step="0.01"
-                style={{
-                  width: '100%',
-                  padding: '0.75rem',
-                  border: '1px solid var(--color-border-lightest)',
-                  borderRadius: '6px',
-                  fontSize: '1rem',
-                  boxSizing: 'border-box',
-                }}
-              />
-            </div>
-
-            <div
-              style={{
-                marginTop: '1.5rem',
-                marginBottom: '1.5rem',
-                borderTop: '1px solid var(--color-border-lightest)',
-                paddingTop: '1.25rem',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  marginBottom: '0.75rem',
-                }}
-              >
-                <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 600 }}>Translations</h3>
-                {translationsLoading && (
-                  <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-                    Loading...
-                  </span>
-                )}
-              </div>
-              <p
-                style={{
-                  fontSize: '0.85rem',
-                  color: 'var(--color-text-muted)',
-                  marginBottom: '1rem',
-                }}
-              >
-                Add translated versions of your campaign content for international contributors. If
-                a translation is not provided, the original content will be displayed.
-              </p>
-
-              {translationSuccess && (
-                <div
-                  className="alert alert--success"
-                  style={{ marginBottom: '1rem', fontSize: '0.85rem' }}
-                >
-                  {translationSuccess}
-                </div>
-              )}
-              {translationError && (
-                <div
-                  className="alert alert--error"
-                  style={{ marginBottom: '1rem', fontSize: '0.85rem' }}
-                >
-                  {translationError}
-                </div>
-              )}
-
-              <div
-                style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}
-              >
-                {SUPPORTED_LOCALES.map((loc) => {
-                  const hasTranslation = translations.some(
-                    (t) => (t.locale || t.language) === loc.code
-                  );
-                  const isCurrentForm = translationForm?.locale === loc.code;
-                  return (
-                    <button
-                      key={loc.code}
-                      type="button"
-                      className={isCurrentForm ? 'btn-primary' : 'btn-secondary'}
-                      style={{ fontSize: '0.85rem', padding: '0.4rem 0.75rem' }}
-                      onClick={() => handleStartAddTranslation(loc.code)}
-                    >
-                      {hasTranslation ? `✓ Edit ${loc.label}` : `+ Add Translation (${loc.label})`}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {translationForm && (
-                <div
-                  style={{
-                    background: 'var(--color-surface, #f9fafb)',
-                    border: '1px solid var(--color-border-lightest, #e5e7eb)',
-                    borderRadius: '8px',
-                    padding: '1rem',
-                    marginBottom: '1rem',
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      marginBottom: '0.75rem',
-                    }}
-                  >
-                    <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 600 }}>
-                      Editing{' '}
-                      {SUPPORTED_LOCALES.find((l) => l.code === translationForm.locale)?.label ||
-                        translationForm.locale.toUpperCase()}{' '}
-                      Translation
-                    </h4>
-                    {translations.some(
-                      (t) => (t.locale || t.language) === translationForm.locale
-                    ) && (
-                      <button
-                        type="button"
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: 'var(--color-error, #ef4444)',
-                          fontSize: '0.8rem',
-                          cursor: 'pointer',
-                          padding: 0,
-                        }}
-                        onClick={() => handleDeleteTranslation(translationForm.locale)}
-                      >
-                        Delete translation
-                      </button>
-                    )}
-                  </div>
-
-                  <div style={{ marginBottom: '0.75rem' }}>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: '0.85rem',
-                        fontWeight: 600,
-                        marginBottom: '0.35rem',
-                      }}
-                    >
-                      Translated Title *
-                    </label>
-                    <input
-                      type="text"
-                      value={translationForm.title}
-                      onChange={(e) =>
-                        setTranslationForm({ ...translationForm, title: e.target.value })
-                      }
-                      placeholder="Title in selected language"
-                      style={{
-                        width: '100%',
-                        padding: '0.6rem',
-                        border: '1px solid var(--color-border-lightest)',
-                        borderRadius: '6px',
-                        fontSize: '0.9rem',
-                        boxSizing: 'border-box',
-                      }}
-                    />
-                  </div>
-
-                  <div style={{ marginBottom: '0.75rem' }}>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: '0.85rem',
-                        fontWeight: 600,
-                        marginBottom: '0.35rem',
-                      }}
-                    >
-                      Translated Description (optional)
-                    </label>
-                    <textarea
-                      value={translationForm.description}
-                      onChange={(e) =>
-                        setTranslationForm({ ...translationForm, description: e.target.value })
-                      }
-                      placeholder="Description in selected language"
-                      rows={3}
-                      style={{
-                        width: '100%',
-                        padding: '0.6rem',
-                        border: '1px solid var(--color-border-lightest)',
-                        borderRadius: '6px',
-                        fontSize: '0.9rem',
-                        boxSizing: 'border-box',
-                        resize: 'vertical',
-                      }}
-                    />
-                  </div>
-
-                  {milestones && milestones.length > 0 && (
-                    <div style={{ marginBottom: '0.75rem' }}>
-                      <label
-                        style={{
-                          display: 'block',
-                          fontSize: '0.85rem',
-                          fontWeight: 600,
-                          marginBottom: '0.35rem',
-                        }}
-                      >
-                        Translated Milestone Titles (optional)
-                      </label>
-                      {milestones.map((m, idx) => (
-                        <div key={m.id || idx} style={{ marginBottom: '0.5rem' }}>
-                          <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
-                            Milestone {idx + 1}: {m.title}
-                          </span>
-                          <input
-                            type="text"
-                            value={translationForm.milestone_titles[idx] || ''}
-                            onChange={(e) => {
-                              const newTitles = [...(translationForm.milestone_titles || [])];
-                              newTitles[idx] = e.target.value;
-                              setTranslationForm({
-                                ...translationForm,
-                                milestone_titles: newTitles,
-                              });
-                            }}
-                            placeholder={`Translated title for "${m.title}"`}
-                            style={{
-                              width: '100%',
-                              padding: '0.5rem',
-                              border: '1px solid var(--color-border-lightest)',
-                              borderRadius: '6px',
-                              fontSize: '0.85rem',
-                              boxSizing: 'border-box',
-                              marginTop: '0.2rem',
-                            }}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: '0.5rem',
-                      justifyContent: 'flex-end',
-                      marginTop: '0.75rem',
-                    }}
-                  >
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
-                      onClick={() => setTranslationForm(null)}
-                      disabled={translationSaving}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem' }}
-                      onClick={handleSaveTranslation}
-                      disabled={translationSaving}
-                    >
-                      {translationSaving ? 'Saving...' : 'Save Translation'}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div
-              style={{
-                display: 'flex',
-                gap: '1rem',
-                justifyContent: 'flex-end',
-              }}
-            >
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={handleCloseEditModal}
-                disabled={editLoading}
-                style={{ opacity: editLoading ? 0.6 : 1 }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={handleSaveEdit}
-                disabled={editLoading}
-                style={{ opacity: editLoading ? 0.6 : 1 }}
-              >
-                {editLoading ? 'Saving...' : 'Save Changes'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Campaign Confirmation Dialog */}
       {showDeleteDialog && campaign && (
         <div
           role="dialog"
@@ -4086,12 +1551,6 @@ const styles = {
     color: 'var(--color-text-secondary)',
     fontWeight: 500,
   },
-  nairaTier: {
-    fontSize: '0.85rem',
-    color: 'var(--color-text-secondary)',
-    fontWeight: 500,
-    marginLeft: '0.25rem',
-  },
   bar: {
     background: 'var(--color-surface)',
     borderRadius: '99px',
@@ -4141,101 +1600,5 @@ const styles = {
     fontSize: '1.1rem',
     fontWeight: 700,
     marginBottom: '0.75rem',
-  },
-  list: { display: 'flex', flexDirection: 'column', gap: '0.5rem' },
-  row: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    background: 'var(--color-bg)',
-    border: '1px solid var(--color-border-lighter)',
-    borderRadius: '6px',
-    padding: '0.6rem 0.85rem',
-  },
-  sender: { fontSize: '0.85rem', color: 'var(--color-text-secondary)', fontFamily: 'monospace' },
-  amount: { fontSize: '0.85rem', fontWeight: 600, flexShrink: 0 },
-  convHint: { fontSize: '0.72rem', color: 'var(--color-text-muted)', marginTop: '0.15rem' },
-  refundTag: {
-    marginTop: '0.45rem',
-    fontSize: '0.75rem',
-    color: 'var(--color-accent)',
-    fontWeight: 700,
-  },
-  liveIndicator: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '4px',
-    marginLeft: '0.5rem',
-    fontSize: '0.72rem',
-    fontWeight: 600,
-    color: 'var(--color-success-text)',
-    verticalAlign: 'middle',
-  },
-  liveDot: {
-    display: 'inline-block',
-    width: '7px',
-    height: '7px',
-    borderRadius: '50%',
-    background: 'var(--color-success-text)',
-    animation: 'pulse 1.5s ease-in-out infinite',
-  },
-
-  embedCode: {
-    background: 'var(--color-surface)',
-    border: '1px solid var(--color-border-light)',
-    borderRadius: '6px',
-    padding: '0.75rem',
-    fontSize: '0.75rem',
-    fontFamily: 'monospace',
-    color: 'var(--color-text-primary)',
-    overflow: 'auto',
-    whiteSpace: 'pre-wrap',
-    wordBreak: 'break-all',
-    paddingRight: '5rem',
-  },
-  embedSummary: {
-    cursor: 'pointer',
-    fontSize: '0.85rem',
-    color: 'var(--color-accent)',
-    fontWeight: 600,
-  },
-  embedPreview: {
-    background: 'var(--color-surface)',
-    border: '1px solid var(--color-border-light)',
-    borderRadius: '6px',
-    padding: '0.75rem',
-  },
-  emptyBackers: {
-    padding: '2.5rem 1rem',
-    textAlign: 'center',
-    background: 'var(--color-accent-lightest)',
-    border: '2px dashed var(--color-accent-lighter)',
-    borderRadius: '12px',
-    color: 'var(--color-accent)',
-    fontWeight: 700,
-  },
-  avatar: {
-    width: '36px',
-    height: '36px',
-    borderRadius: '50%',
-    background: 'var(--color-accent-lightest)',
-    color: 'var(--color-accent)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    fontSize: '0.9rem',
-    fontWeight: 800,
-    flexShrink: 0,
-  },
-  tabs: {
-    display: 'flex',
-    gap: '0.75rem',
-    marginBottom: '1rem',
-    borderBottom: '1px solid var(--color-border-light)',
-    paddingBottom: '0.75rem',
-  },
-  tabButton: {
-    flex: 1,
-    fontSize: '0.9rem',
-    justifyContent: 'center',
   },
 };

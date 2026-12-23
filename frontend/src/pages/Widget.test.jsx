@@ -1,7 +1,7 @@
 /* global Event */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, cleanup } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import Widget from './Widget';
 
 function setVisibility(state) {
@@ -70,5 +70,63 @@ describe('Widget polling interval lifecycle', () => {
     // so exactly one interval is ever outstanding (started = cleared + 1).
     expect(clearIntervalSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(setIntervalSpy.mock.calls.length).toBe(clearIntervalSpy.mock.calls.length + 1);
+  });
+});
+
+describe('Widget campaign identity', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('does not keep campaign A data after navigating to campaign B', async () => {
+    let resolveB;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url) => {
+        if (String(url).includes('/campaigns/campaign-a/')) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({
+              title: 'Campaign A',
+              raised_amount: 10,
+              target_amount: 100,
+              asset_type: 'USDC',
+              contributor_count: 1,
+              contribution_url: 'https://example.test/a',
+            }),
+          });
+        }
+        return new Promise((resolve) => {
+          resolveB = resolve;
+        });
+      })
+    );
+
+    render(
+      <MemoryRouter initialEntries={['/embed/campaigns/campaign-a']}>
+        <Link to="/embed/campaigns/campaign-b">Open next widget</Link>
+        <Routes>
+          <Route path="/embed/campaigns/:id" element={<Widget />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Campaign A')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open next widget' }));
+    await waitFor(() => {
+      expect(screen.queryByText('Campaign A')).not.toBeInTheDocument();
+    });
+    expect(screen.queryByText('Back this project')).not.toBeInTheDocument();
+
+    resolveB({
+      ok: false,
+      status: 404,
+      json: async () => ({}),
+    });
+    expect(await screen.findByText('Campaign not found')).toBeInTheDocument();
+    expect(screen.queryByText('Campaign A')).not.toBeInTheDocument();
   });
 });

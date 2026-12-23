@@ -9,6 +9,7 @@ import OnboardingCallout from '../components/OnboardingCallout';
 import KycPrompt from '../components/KycPrompt';
 import { isCreatorOnboardingVisible, dismissCreatorOnboarding } from '../lib/onboarding';
 import { saveDraft, loadDraft, clearDraft, hasDraftContent } from '../lib/campaignDraft';
+import { validateMonetaryInput, parseDecimal, compareDecimals } from '../utils/decimal';
 
 const DRAFT_SAVE_DEBOUNCE_MS = 800;
 const SERVER_DRAFT_SAVE_MS = 30_000;
@@ -104,6 +105,7 @@ export default function CreateCampaign() {
   const [coverImageFile, setCoverImageFile] = useState(null);
   const [coverImagePreview, setCoverImagePreview] = useState('');
   const [isDragOverCover, setIsDragOverCover] = useState(false);
+  const coverReadGeneration = useRef(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [duplicateWarning, setDuplicateWarning] = useState(null);
@@ -118,6 +120,11 @@ export default function CreateCampaign() {
   const [draftSaving, setDraftSaving] = useState(false);
   const [draftId, setDraftId] = useState(null);
   const [templates, setTemplates] = useState([]);
+  const [templatesStatus, setTemplatesStatus] = useState('loading');
+  const templatesRequest = useRef(0);
+  const [createdCampaign, setCreatedCampaign] = useState(null);
+  const [failedTranslationLocales, setFailedTranslationLocales] = useState([]);
+  const [retryingTranslations, setRetryingTranslations] = useState(false);
 
   // Local storage save (immediate indicator, updated by server save)
   const localSaveTimer = useRef(null);
@@ -261,16 +268,26 @@ export default function CreateCampaign() {
       .catch(() => {});
   }, [user, updateUser]);
 
-  useEffect(() => {
-    let cancelled = false;
+  function loadTemplates() {
+    const request = ++templatesRequest.current;
+    setTemplatesStatus('loading');
     api
       .getCampaignTemplates()
       .then((result) => {
-        if (!cancelled) setTemplates(Array.isArray(result) ? result : []);
+        if (request !== templatesRequest.current) return;
+        setTemplates(Array.isArray(result) ? result : []);
+        setTemplatesStatus('ready');
       })
-      .catch(() => {});
+      .catch(() => {
+        if (request !== templatesRequest.current) return;
+        setTemplatesStatus('error');
+      });
+  }
+
+  useEffect(() => {
+    loadTemplates();
     return () => {
-      cancelled = true;
+      templatesRequest.current += 1;
     };
   }, []);
 
@@ -310,8 +327,15 @@ export default function CreateCampaign() {
     setError('');
   }
 
+  useEffect(() => {
+    return () => {
+      coverReadGeneration.current += 1;
+    };
+  }, []);
+
   function setCoverImage(file) {
     if (!file) {
+      coverReadGeneration.current += 1;
       setCoverImageFile(null);
       setCoverImagePreview('');
       return;
@@ -324,10 +348,14 @@ export default function CreateCampaign() {
       setError('Cover image must be smaller than 5MB.');
       return;
     }
+    const requestId = ++coverReadGeneration.current;
     setCoverImageFile(file);
     setError('');
     const reader = new FileReader();
-    reader.onload = () => setCoverImagePreview(reader.result || '');
+    reader.onload = () => {
+      if (coverReadGeneration.current !== requestId) return;
+      setCoverImagePreview(typeof reader.result === 'string' ? reader.result : '');
+    };
     reader.readAsDataURL(file);
   }
 
@@ -407,18 +435,32 @@ export default function CreateCampaign() {
       const tier = form.reward_tiers[index];
       if (!tier.title.trim()) {
         setError(`Reward tier ${index + 1} needs a title.`);
+        focusField(`cc-tier-${index}-title`);
         return false;
       }
-      if (!tier.min_amount || Number(tier.min_amount) <= 0) {
-        setError(`Reward tier ${index + 1} needs a minimum amount greater than zero.`);
+      const tierMinCheck = validateMonetaryInput(tier.min_amount, {
+        fieldName: `Reward tier ${index + 1} minimum amount`,
+        allowZero: false,
+      });
+      if (!tierMinCheck.isValid) {
+        setError(
+          tierMinCheck.error === `Reward tier ${index + 1} minimum amount is required.` ||
+            tierMinCheck.error ===
+              `Reward tier ${index + 1} minimum amount must be greater than zero.`
+            ? `Reward tier ${index + 1} needs a minimum amount greater than zero.`
+            : tierMinCheck.error
+        );
+        focusField(`cc-tier-${index}-min`);
         return false;
       }
       if (tier.limit && (Number(tier.limit) <= 0 || !Number.isInteger(Number(tier.limit)))) {
         setError(`Reward tier ${index + 1} limit must be a positive whole number.`);
+        focusField(`cc-tier-${index}-limit`);
         return false;
       }
       if (tier.estimated_delivery && tier.estimated_delivery < today) {
         setError(`Reward tier ${index + 1} estimated delivery must be today or in the future.`);
+        focusField(`cc-tier-${index}-delivery`);
         return false;
       }
     }
@@ -427,13 +469,29 @@ export default function CreateCampaign() {
     return true;
   }
 
+  function focusField(id) {
+    const el = document.getElementById(id);
+    if (el) el.focus();
+  }
+
   function validateStep1() {
     if (!form.title.trim()) {
       setError('Please enter a campaign title.');
+      focusField('cc-title');
       return false;
     }
-    if (!form.target_amount || Number(form.target_amount) <= 0) {
-      setError('Enter a fundraising goal greater than zero.');
+    const targetCheck = validateMonetaryInput(form.target_amount, {
+      fieldName: 'Fundraising goal',
+      allowZero: false,
+    });
+    if (!targetCheck.isValid) {
+      setError(
+        targetCheck.error === 'Fundraising goal is required.' ||
+          targetCheck.error === 'Fundraising goal must be greater than zero.'
+          ? 'Enter a fundraising goal greater than zero.'
+          : targetCheck.error
+      );
+      focusField('cc-target');
       return false;
     }
     setError('');
@@ -446,34 +504,73 @@ export default function CreateCampaign() {
       const now = new Date();
       if (deadlineDate.getTime() <= now.getTime()) {
         setError('Deadline must be today or in the future (UTC).');
+        focusField('cc-deadline');
         return false;
       }
     }
-    if (form.min_contribution && Number(form.min_contribution) <= 0) {
-      setError('Minimum contribution must be greater than zero.');
-      return false;
+    if (form.min_contribution) {
+      const minCheck = validateMonetaryInput(form.min_contribution, {
+        fieldName: 'Minimum contribution',
+        allowZero: false,
+      });
+      if (!minCheck.isValid) {
+        setError(
+          minCheck.error === 'Minimum contribution is required.' ||
+            minCheck.error === 'Minimum contribution must be greater than zero.'
+            ? 'Minimum contribution must be greater than zero.'
+            : minCheck.error
+        );
+        focusField('cc-min');
+        return false;
+      }
     }
     if (form.max_contribution) {
-      if (Number(form.max_contribution) <= 0) {
-        setError('Maximum contribution must be greater than zero.');
+      const maxCheck = validateMonetaryInput(form.max_contribution, {
+        fieldName: 'Maximum contribution',
+        allowZero: false,
+      });
+      if (!maxCheck.isValid) {
+        setError(
+          maxCheck.error === 'Maximum contribution is required.' ||
+            maxCheck.error === 'Maximum contribution must be greater than zero.'
+            ? 'Maximum contribution must be greater than zero.'
+            : maxCheck.error
+        );
+        focusField('cc-max');
         return false;
       }
-      if (form.min_contribution && Number(form.max_contribution) <= Number(form.min_contribution)) {
+      if (
+        form.min_contribution &&
+        compareDecimals(form.max_contribution, form.min_contribution) <= 0
+      ) {
         setError('Maximum contribution must be greater than minimum contribution.');
+        focusField('cc-max');
         return false;
       }
-      if (form.target_amount && Number(form.max_contribution) > Number(form.target_amount)) {
+      if (form.target_amount && compareDecimals(form.max_contribution, form.target_amount) > 0) {
         setError('Maximum contribution cannot exceed the target amount.');
+        focusField('cc-max');
         return false;
       }
     }
     if (form.max_per_user) {
-      if (Number(form.max_per_user) <= 0) {
-        setError('Per-contributor cap must be greater than zero.');
+      const capCheck = validateMonetaryInput(form.max_per_user, {
+        fieldName: 'Per-contributor cap',
+        allowZero: false,
+      });
+      if (!capCheck.isValid) {
+        setError(
+          capCheck.error === 'Per-contributor cap is required.' ||
+            capCheck.error === 'Per-contributor cap must be greater than zero.'
+            ? 'Per-contributor cap must be greater than zero.'
+            : capCheck.error
+        );
+        focusField('cc-maxuser');
         return false;
       }
-      if (form.min_contribution && Number(form.max_per_user) <= Number(form.min_contribution)) {
+      if (form.min_contribution && compareDecimals(form.max_per_user, form.min_contribution) <= 0) {
         setError('Per-contributor cap must be greater than minimum contribution.');
+        focusField('cc-maxuser');
         return false;
       }
     }
@@ -496,14 +593,17 @@ export default function CreateCampaign() {
       const milestone = form.milestones[index];
       if (!milestone.title.trim()) {
         setError(`Milestone ${index + 1} needs a title.`);
+        focusField(`cc-milestone-${index}-title`);
         return false;
       }
       if (!milestone.description.trim()) {
         setError(`Milestone ${index + 1} needs a description.`);
+        focusField(`cc-milestone-${index}-description`);
         return false;
       }
       if (!milestone.release_percentage || Number(milestone.release_percentage) <= 0) {
         setError(`Milestone ${index + 1} needs a release percentage greater than zero.`);
+        focusField(`cc-milestone-${index}-pct`);
         return false;
       }
     }
@@ -511,6 +611,7 @@ export default function CreateCampaign() {
     const total = milestonePercentTotal(form.milestones);
     if (Math.abs(total - 100) > 0.0001) {
       setError('Milestone percentages must sum to exactly 100%.');
+      focusField(`cc-milestone-0-pct`);
       return false;
     }
 
@@ -518,8 +619,41 @@ export default function CreateCampaign() {
     return true;
   }
 
+  async function saveTranslations(campaignId, locales) {
+    const failed = [];
+    for (const locale of locales) {
+      const trans = translations[locale];
+      try {
+        await api.saveCampaignTranslation(campaignId, {
+          locale,
+          title: trans.title.trim(),
+          description: trans.description?.trim() || null,
+          milestone_titles: trans.milestone_titles || [],
+        });
+      } catch {
+        failed.push(locale);
+      }
+    }
+    return failed;
+  }
+
+  function goToCampaign(campaignId, coverUploadError) {
+    navigate(`/campaigns/${campaignId}`, {
+      state: { created: true, coverUploadError: coverUploadError || undefined },
+    });
+  }
+
+  async function retryFailedTranslations() {
+    setRetryingTranslations(true);
+    const stillFailed = await saveTranslations(createdCampaign.id, failedTranslationLocales);
+    setRetryingTranslations(false);
+    setFailedTranslationLocales(stillFailed);
+    if (!stillFailed.length) goToCampaign(createdCampaign.id, createdCampaign.coverUploadError);
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
+    if (createdCampaign) return;
     if (!validateStep1() || !validateStep2() || !validateMilestones() || !validateTiers()) return;
 
     if (!duplicateWarning) {
@@ -555,14 +689,14 @@ export default function CreateCampaign() {
       const campaign = await api.createCampaign({
         title: form.title.trim(),
         description: form.description.trim() || undefined,
-        target_amount: form.target_amount,
+        target_amount: parseDecimal(form.target_amount),
         asset_type: form.asset_type,
         deadline: formattedDeadline,
         category: form.category || undefined,
         country: form.country?.trim() || undefined,
-        min_contribution: form.min_contribution ? Number(form.min_contribution) : undefined,
-        max_contribution: form.max_contribution ? Number(form.max_contribution) : undefined,
-        max_per_user: form.max_per_user ? Number(form.max_per_user) : undefined,
+        min_contribution: form.min_contribution ? parseDecimal(form.min_contribution) : undefined,
+        max_contribution: form.max_contribution ? parseDecimal(form.max_contribution) : undefined,
+        max_per_user: form.max_per_user ? parseDecimal(form.max_per_user) : undefined,
         template_id: form.template_id || undefined,
         milestones: form.milestones.length
           ? form.milestones.map((milestone) => ({
@@ -585,21 +719,10 @@ export default function CreateCampaign() {
           : undefined,
       });
 
-      // Save any translations added during creation
-      for (const [locale, trans] of Object.entries(translations)) {
-        if (trans && trans.title && trans.title.trim()) {
-          try {
-            await api.saveCampaignTranslation(campaign.id, {
-              locale,
-              title: trans.title.trim(),
-              description: trans.description?.trim() || null,
-              milestone_titles: trans.milestone_titles || [],
-            });
-          } catch {
-            // Non-fatal: translation can be added/edited in campaign settings
-          }
-        }
-      }
+      const pendingLocales = Object.entries(translations)
+        .filter(([, trans]) => trans?.title?.trim())
+        .map(([locale]) => locale);
+      const failedLocales = await saveTranslations(campaign.id, pendingLocales);
 
       // The policy needs a campaign to attach to, so it is saved once the campaign
       // exists. A failure here leaves the campaign on the standard wallet rather
@@ -649,9 +772,14 @@ export default function CreateCampaign() {
         }
       }
 
-      navigate(`/campaigns/${campaign.id}`, {
-        state: { created: true, coverUploadError: coverUploadError || undefined },
-      });
+      if (failedLocales.length) {
+        setCreatedCampaign({ id: campaign.id, coverUploadError });
+        setFailedTranslationLocales(failedLocales);
+        setLoading(false);
+        return;
+      }
+
+      goToCampaign(campaign.id, coverUploadError);
     } catch (err) {
       if (err.status === 401) {
         setError('Your session expired. Please log in again.');
@@ -667,6 +795,57 @@ export default function CreateCampaign() {
     return (
       <main className="container page-narrow" style={{ paddingTop: '3rem' }}>
         <p className="alert alert--info">Restoring your session…</p>
+      </main>
+    );
+  }
+
+  if (createdCampaign) {
+    return (
+      <main className="container page-narrow" style={{ paddingTop: '3rem' }}>
+        <div className="alert alert--warning" role="alert">
+          <p>
+            <strong>Your campaign was created</strong>, but some translations could not be saved.
+            Their text is kept below so you can retry just those languages.
+          </p>
+        </div>
+        {error && (
+          <p className="alert alert--error" style={{ marginTop: '1rem' }}>
+            {error}
+          </p>
+        )}
+        <ul style={{ margin: '1rem 0', paddingLeft: '1.25rem' }}>
+          {failedTranslationLocales.map((locale) => (
+            <li key={locale} style={{ marginBottom: '0.5rem' }}>
+              <strong>
+                {SUPPORTED_LOCALES.find((loc) => loc.code === locale)?.label || locale}
+              </strong>
+              : {translations[locale].title}
+              {translations[locale].description && (
+                <p style={{ fontSize: '0.85rem', color: 'var(--color-text-hint)' }}>
+                  {translations[locale].description}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={retryingTranslations}
+            onClick={retryFailedTranslations}
+          >
+            {retryingTranslations ? 'Retrying translations…' : 'Retry failed translations'}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={retryingTranslations}
+            onClick={() => goToCampaign(createdCampaign.id, createdCampaign.coverUploadError)}
+          >
+            Continue to campaign
+          </button>
+        </div>
       </main>
     );
   }
@@ -836,7 +1015,20 @@ export default function CreateCampaign() {
         )}
         {step === 1 && (
           <>
-            {templates.length > 0 && (
+            {templatesStatus === 'error' && (
+              <div className="alert alert--error" role="alert" style={{ marginBottom: '1rem' }}>
+                <p>Campaign templates could not be loaded.</p>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ marginTop: '0.5rem' }}
+                  onClick={loadTemplates}
+                >
+                  Retry templates
+                </button>
+              </div>
+            )}
+            {templatesStatus === 'ready' && templates.length > 0 && (
               <div className="form-stack" style={{ marginBottom: '1rem' }}>
                 <label className="label-strong" htmlFor="cc-template">
                   Start with a template (Optional)
@@ -1621,18 +1813,20 @@ export default function CreateCampaign() {
                       </button>
                     </div>
                     <div className="form-stack">
-                      <label className="label-strong">{t('createCampaign.milestoneTitle')}</label>
+                      <label className="label-strong" htmlFor={`cc-milestone-${index}-title`}>{t('createCampaign.milestoneTitle')}</label>
                       <input
+                        id={`cc-milestone-${index}-title`}
                         value={milestone.title}
                         onChange={(e) => setMilestoneField(index, 'title', e.target.value)}
                         placeholder={t('createCampaign.milestoneTitlePlaceholder')}
                       />
                     </div>
                     <div className="form-stack" style={{ marginTop: '0.75rem' }}>
-                      <label className="label-strong">
+                      <label className="label-strong" htmlFor={`cc-milestone-${index}-description`}>
                         {t('createCampaign.milestoneDescription')}
                       </label>
                       <textarea
+                        id={`cc-milestone-${index}-description`}
                         value={milestone.description}
                         onChange={(e) => setMilestoneField(index, 'description', e.target.value)}
                         rows={3}
@@ -1640,8 +1834,9 @@ export default function CreateCampaign() {
                       />
                     </div>
                     <div className="form-stack" style={{ marginTop: '0.75rem' }}>
-                      <label className="label-strong">{t('createCampaign.milestoneRelease')}</label>
+                      <label className="label-strong" htmlFor={`cc-milestone-${index}-pct`}>{t('createCampaign.milestoneRelease')}</label>
                       <input
+                        id={`cc-milestone-${index}-pct`}
                         type="number"
                         inputMode="decimal"
                         min="0.01"
@@ -1716,8 +1911,9 @@ export default function CreateCampaign() {
                       </button>
                     </div>
                     <div className="form-stack">
-                      <label className="label-strong">{t('createCampaign.tierTitle')}</label>
+                      <label className="label-strong" htmlFor={`cc-tier-${index}-title`}>{t('createCampaign.tierTitle')}</label>
                       <input
+                        id={`cc-tier-${index}-title`}
                         value={tier.title}
                         onChange={(e) => setTierField(index, 'title', e.target.value)}
                         placeholder={t('createCampaign.tierTitlePlaceholder')}
@@ -1746,10 +1942,11 @@ export default function CreateCampaign() {
                       }}
                     >
                       <div className="form-stack">
-                        <label className="label-strong">
+                        <label className="label-strong" htmlFor={`cc-tier-${index}-min`}>
                           {t('createCampaign.tierMinAmount', { asset: form.asset_type })}
                         </label>
                         <input
+                          id={`cc-tier-${index}-min`}
                           type="number"
                           inputMode="decimal"
                           min="0.0000001"
@@ -1760,13 +1957,14 @@ export default function CreateCampaign() {
                         />
                       </div>
                       <div className="form-stack">
-                        <label className="label-strong">
+                        <label className="label-strong" htmlFor={`cc-tier-${index}-limit`}>
                           {t('createCampaign.tierLimit')}{' '}
                           <span style={{ fontWeight: 500, color: 'var(--color-text-muted)' }}>
                             {t('createCampaign.tierLimitOptional')}
                           </span>
                         </label>
                         <input
+                          id={`cc-tier-${index}-limit`}
                           type="number"
                           inputMode="numeric"
                           min="1"
@@ -1778,13 +1976,14 @@ export default function CreateCampaign() {
                       </div>
                     </div>
                     <div className="form-stack" style={{ marginTop: '0.75rem' }}>
-                      <label className="label-strong">
+                      <label className="label-strong" htmlFor={`cc-tier-${index}-delivery`}>
                         {t('createCampaign.tierEstimatedDelivery')}{' '}
                         <span style={{ fontWeight: 500, color: 'var(--color-text-muted)' }}>
                           {t('createCampaign.tierEstimatedDeliveryOptional')}
                         </span>
                       </label>
                       <input
+                        id={`cc-tier-${index}-delivery`}
                         type="date"
                         min={today}
                         value={tier.estimated_delivery}

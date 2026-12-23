@@ -2,6 +2,24 @@ import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api } from '../services/api';
 
+function parseMemberYear(memberSince) {
+  if (
+    memberSince === null ||
+    memberSince === undefined ||
+    memberSince === '' ||
+    memberSince === 0 ||
+    (typeof memberSince === 'string' && !memberSince.trim())
+  ) {
+    return null;
+  }
+  const parsed = new Date(memberSince);
+  const year = parsed.getFullYear();
+  if (Number.isNaN(parsed.getTime()) || Number.isNaN(year)) {
+    return null;
+  }
+  return year;
+}
+
 /**
  * Public creator profile page (#588).
  * Route: /creators/:id
@@ -40,7 +58,7 @@ export default function CreatorProfile() {
     );
   }
 
-  const memberYear = new Date(profile.member_since).getFullYear();
+  const memberYear = parseMemberYear(profile.member_since);
 
   return (
     <div style={{ maxWidth: 860, margin: '2rem auto', padding: '0 1rem' }}>
@@ -76,7 +94,7 @@ export default function CreatorProfile() {
                 color: 'var(--color-text-hint)',
               }}
             >
-              Member since {memberYear}
+              {memberYear !== null ? `Member since ${memberYear}` : 'Member since —'}
             </p>
           </div>
         </div>

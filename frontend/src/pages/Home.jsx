@@ -33,6 +33,28 @@ const QUICK_SORT_OPTIONS = [
 ];
 const SEARCH_DEBOUNCE_MS = 450;
 
+function mergeUniqueCampaigns(existing, incoming) {
+  const seen = new Set();
+  const merged = [];
+  for (const item of existing) {
+    const key = item?.id;
+    if (key !== undefined && key !== null) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    merged.push(item);
+  }
+  for (const item of incoming) {
+    const key = item?.id;
+    if (key !== undefined && key !== null) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    merged.push(item);
+  }
+  return merged;
+}
+
 export default function Home() {
   const { t } = useTranslation();
   const [page, setPage] = useState(0);
@@ -42,6 +64,7 @@ export default function Home() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const paginationRequestRef = useRef(false);
+  const filterRequestIdRef = useRef(0);
   const [listError, setListError] = useState('');
   const { user } = useAuth();
   const [showContributorTips, setShowContributorTips] = useState(isContributorOnboardingVisible);
@@ -74,6 +97,25 @@ export default function Home() {
 
   const limit = Number(searchParams.get('limit') || 20);
   const offset = Number(searchParams.get('offset') || 0);
+  // Identity of the active list query. Updated during render so a "Load more"
+  // response started under older filters is recognised as stale immediately,
+  // before the filter effect has had a chance to bump filterRequestIdRef.
+  const queryKey = JSON.stringify([
+    search,
+    status,
+    asset,
+    category,
+    minProgress,
+    minFunding,
+    maxFunding,
+    deadlineWithin,
+    creatorVerified,
+    country,
+    sort,
+    requestVersion,
+  ]);
+  const queryKeyRef = useRef(queryKey);
+  queryKeyRef.current = queryKey;
 
   useEffect(() => {
     const urlSort = searchParams.get('sort') || 'newest';
@@ -166,6 +208,10 @@ export default function Home() {
   }, [searchInput, search]);
 
   useEffect(() => {
+    const requestId = ++filterRequestIdRef.current;
+    let cancelled = false;
+    paginationRequestRef.current = false;
+    setLoadingMore(false);
     setListError('');
     setLoading(true);
     api
@@ -185,15 +231,26 @@ export default function Home() {
         offset,
       })
       .then((data) => {
-        const nextCampaigns = data.campaigns || [];
+        if (cancelled || requestId !== filterRequestIdRef.current) return;
+        const nextCampaigns = mergeUniqueCampaigns([], data.campaigns || []);
         const nextTotal = data.total || 0;
         setCampaigns(nextCampaigns);
         setTotal(nextTotal);
         setHasMore(nextCampaigns.length < nextTotal);
         setPage(1);
       })
-      .catch(() => setListError(t('home.loadError')))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (cancelled || requestId !== filterRequestIdRef.current) return;
+        setListError(t('home.loadError'));
+      })
+      .finally(() => {
+        if (cancelled || requestId !== filterRequestIdRef.current) return;
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     search,
     status,
@@ -212,6 +269,11 @@ export default function Home() {
   async function loadMore() {
     if (loadingMore || !hasMore || paginationRequestRef.current) return;
 
+    const activeFilterRequestId = filterRequestIdRef.current;
+    const activeQueryKey = queryKey;
+    const isStale = () =>
+      activeFilterRequestId !== filterRequestIdRef.current ||
+      activeQueryKey !== queryKeyRef.current;
     paginationRequestRef.current = true;
     const scrollPosition = window.scrollY;
     setLoadingMore(true);
@@ -234,11 +296,12 @@ export default function Home() {
         offset: page * 20,
       });
 
-      setCampaigns((prev) => {
-        const updated = [...prev, ...next];
-        setHasMore(updated.length < nextTotal);
-        return updated;
-      });
+      if (isStale()) return;
+
+      const incoming = next || [];
+      const updated = mergeUniqueCampaigns(campaigns, incoming);
+      setCampaigns(updated);
+      setHasMore(incoming.length > 0 && updated.length < nextTotal);
       setTotal(nextTotal);
       setPage((p) => p + 1);
 
@@ -246,10 +309,13 @@ export default function Home() {
         window.scrollTo({ top: scrollPosition });
       });
     } catch (err) {
+      if (isStale()) return;
       setListError(err.message || t('home.loadingCampaigns'));
     } finally {
-      paginationRequestRef.current = false;
-      setLoadingMore(false);
+      if (!isStale()) {
+        paginationRequestRef.current = false;
+        setLoadingMore(false);
+      }
     }
   }
 
@@ -569,52 +635,88 @@ export default function Home() {
         country) && (
         <div style={styles.activeFilters}>
           {search && (
-            <button className="filter-chip" onClick={() => setFilters({ search: '' })}>
+            <button
+              type="button"
+              className="filter-chip"
+              onClick={() => setFilters({ search: '' })}
+            >
               Search: {search} ✕
             </button>
           )}
           {status && (
-            <button className="filter-chip" onClick={() => setFilters({ status: '' })}>
+            <button
+              type="button"
+              className="filter-chip"
+              onClick={() => setFilters({ status: '' })}
+            >
               Status: {status} ✕
             </button>
           )}
           {asset && (
-            <button className="filter-chip" onClick={() => setFilters({ asset: '' })}>
+            <button type="button" className="filter-chip" onClick={() => setFilters({ asset: '' })}>
               Asset: {asset} ✕
             </button>
           )}
           {category && (
-            <button className="filter-chip" onClick={() => setFilters({ category: '' })}>
+            <button
+              type="button"
+              className="filter-chip"
+              onClick={() => setFilters({ category: '' })}
+            >
               Category: {category} ✕
             </button>
           )}
           {minProgress && (
-            <button className="filter-chip" onClick={() => setFilters({ min_progress: '' })}>
+            <button
+              type="button"
+              className="filter-chip"
+              onClick={() => setFilters({ min_progress: '' })}
+            >
               Min Progress: {minProgress}% ✕
             </button>
           )}
           {minFunding && (
-            <button className="filter-chip" onClick={() => setFilters({ min_funding: '' })}>
+            <button
+              type="button"
+              className="filter-chip"
+              onClick={() => setFilters({ min_funding: '' })}
+            >
               Min Raised: {minFunding} ✕
             </button>
           )}
           {maxFunding && (
-            <button className="filter-chip" onClick={() => setFilters({ max_funding: '' })}>
+            <button
+              type="button"
+              className="filter-chip"
+              onClick={() => setFilters({ max_funding: '' })}
+            >
               Max Raised: {maxFunding} ✕
             </button>
           )}
           {deadlineWithin && (
-            <button className="filter-chip" onClick={() => setFilters({ deadline_within: '' })}>
+            <button
+              type="button"
+              className="filter-chip"
+              onClick={() => setFilters({ deadline_within: '' })}
+            >
               Ending within: {deadlineWithin}d ✕
             </button>
           )}
           {creatorVerified === 'true' && (
-            <button className="filter-chip" onClick={() => setFilters({ creator_verified: '' })}>
+            <button
+              type="button"
+              className="filter-chip"
+              onClick={() => setFilters({ creator_verified: '' })}
+            >
               Verified creators ✕
             </button>
           )}
           {country && (
-            <button className="filter-chip" onClick={() => setFilters({ country: '' })}>
+            <button
+              type="button"
+              className="filter-chip"
+              onClick={() => setFilters({ country: '' })}
+            >
               Location: {country} ✕
             </button>
           )}

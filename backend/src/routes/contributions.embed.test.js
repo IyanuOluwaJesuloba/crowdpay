@@ -6,6 +6,7 @@ const express = require('express');
 const request = require('supertest');
 const proxyquire = require('proxyquire').noCallThru();
 
+process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgres://localhost:5432/test';
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-for-contributions-embed-32';
 process.env.USDC_ISSUER =
   process.env.USDC_ISSUER || 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
@@ -16,11 +17,21 @@ function buildApp({ queryImpl, verifyJwtImpl, validateDbTokenImpl }) {
       query: queryImpl,
       connect: async () => ({ query: async () => {}, release: async () => {} }),
     },
+    '../middleware/validation': {
+      contributionValidation: [],
+      validateRequest: (_req, _res, next) => next(),
+    },
+    '../middleware/contributionRateLimiter': {
+      contributionRateLimiter: (_req, _res, next) => next(),
+    },
     '../services/embedTokenJwtService': {
       verifyEmbedToken: verifyJwtImpl || (() => null),
     },
     '../services/embedTokenService': {
-      validateEmbedToken: validateDbTokenImpl || (async () => null),
+      validateEmbedToken:
+        validateDbTokenImpl !== undefined
+          ? validateDbTokenImpl
+          : async () => ({ id: 'token-1', user_id: 'u-1', campaign_id: 'c-1' }),
     },
     '../services/contributionService': {
       submitCustodialContribution: async () => ({
@@ -117,7 +128,7 @@ test('POST /api/contributions/embed succeeds with valid token and active campaig
   assert.equal(res.body.success, true);
 });
 
-test('POST /api/contributions/embed returns 401 for revoked db-backed embed token', async () => {
+test('POST /api/contributions/embed returns 403 for revoked db-backed embed token', async () => {
   const app = buildApp({
     queryImpl: async () => ({ rows: [] }),
     verifyJwtImpl: () => ({ sub: 'c-1', user_id: 'u-1' }),
@@ -127,5 +138,5 @@ test('POST /api/contributions/embed returns 401 for revoked db-backed embed toke
   const res = await request(app)
     .post('/api/contributions/embed')
     .send({ campaign_id: 'c-1', amount: '50', embed_token: 'cped_revokedtoken123456789' });
-  assert.equal(res.status, 401);
+  assert.equal(res.status, 403);
 });

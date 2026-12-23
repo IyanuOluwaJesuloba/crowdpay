@@ -137,6 +137,7 @@ function SubscriptionRow({ subscription, result, onCancelled }) {
   );
 }
 
+// @ts-ignore
 export default function SubscriptionsPanel() {
   const [subscriptions, setSubscriptions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -144,15 +145,18 @@ export default function SubscriptionsPanel() {
   // Cancellation summaries live here so they survive the refresh that follows a cancel.
   const [cancellations, setCancellations] = useState({});
 
-  const load = useCallback(
-    () =>
-      api
+  const load = useCallback(() => {
+      setError('');
+      return api
         .getMySubscriptions()
-        .then((data) => setSubscriptions(data.subscriptions || []))
+        .then((data) => {
+          if (data && data.subscriptions) {
+            setSubscriptions(data.subscriptions);
+          }
+        })
         .catch((err) => setError(err.message || 'Could not load subscriptions'))
-        .finally(() => setLoading(false)),
-    []
-  );
+        .finally(() => setLoading(false));
+  }, []);
 
   useEffect(() => {
     load();
@@ -164,7 +168,7 @@ export default function SubscriptionsPanel() {
   }
 
   if (loading) return <p style={{ color: 'var(--color-text-hint)' }}>Loading subscriptions…</p>;
-  if (error) return <p className="alert alert--error">{error}</p>;
+  if (error && !subscriptions.length) return <p className="alert alert--error">{error}</p>;
   if (!subscriptions.length) {
     return (
       <p className="alert alert--info">
@@ -175,6 +179,27 @@ export default function SubscriptionsPanel() {
 
   return (
     <div style={{ display: 'grid', gap: '0.75rem' }}>
+      {error && (
+        <div
+          className="alert alert--error"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+          }}
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={load}
+            style={{ fontSize: '0.82rem', padding: '0.3rem 0.8rem' }}
+          >
+            Retry refresh
+          </button>
+        </div>
+      )}
       {subscriptions.map((subscription) => (
         <SubscriptionRow
           key={subscription.id}

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { api } from '../services/api';
 import { stellarExpertTxUrl } from '../config/stellar';
 
@@ -14,11 +15,56 @@ function downloadBlob({ blob, filename }) {
   URL.revokeObjectURL(url);
 }
 
+const KNOWN_STATUSES = new Set([
+  'active',
+  'funded',
+  'in_progress',
+  'completed',
+  'closed',
+  'withdrawn',
+  'failed',
+  'refunded',
+  'draft',
+  'disputed',
+]);
+
+function resolveLocale(i18n) {
+  return (i18n?.resolvedLanguage || i18n?.language || 'en').split('-')[0];
+}
+
+export function formatReceiptDate(value, locale) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(
+      date
+    );
+  } catch {
+    return date.toLocaleString('en');
+  }
+}
+
+function toError(err, fallbackKey) {
+  return err?.message ? { message: err.message } : { key: fallbackKey };
+}
+
+export function receiptStatusKey(status) {
+  return KNOWN_STATUSES.has(status) ? `taxReceipts.status.${status}` : 'taxReceipts.status.unknown';
+}
+
 export default function TaxReceipts() {
+  const { t, i18n } = useTranslation();
+  const locale = resolveLocale(i18n);
   const [receipts, setReceipts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [downloading, setDownloading] = useState('');
-  const [error, setError] = useState('');
+  // Each request owns its own busy key ('all' or a receipt id), so finishing
+  // one download never clears the busy state of another in-flight request.
+  const [busyKeys, setBusyKeys] = useState(() => new Set());
+  const inFlightRef = useRef(new Set());
+  // Errors keep either the API's own message or a translation key, so the
+  // fallback text follows the active language when it changes.
+  const [error, setError] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -28,7 +74,7 @@ export default function TaxReceipts() {
         if (active) setReceipts(data.receipts || []);
       })
       .catch((err) => {
-        if (active) setError(err.message || 'Could not load tax receipts');
+        if (active) setError(toError(err, 'taxReceipts.loadError'));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -39,29 +85,26 @@ export default function TaxReceipts() {
     };
   }, []);
 
-  async function downloadAll() {
-    setDownloading('all');
-    setError('');
+  async function runDownload(key, task, fallbackKey) {
+    if (inFlightRef.current.has(key)) return;
+    inFlightRef.current.add(key);
+    setBusyKeys(new Set(inFlightRef.current));
+    setError(null);
     try {
-      downloadBlob(await api.downloadTaxReceiptsPdf());
+      downloadBlob(await task());
     } catch (err) {
-      setError(err.message || 'Could not download receipts');
+      setError(toError(err, fallbackKey));
     } finally {
-      setDownloading('');
+      inFlightRef.current.delete(key);
+      setBusyKeys(new Set(inFlightRef.current));
     }
   }
 
-  async function downloadOne(id) {
-    setDownloading(id);
-    setError('');
-    try {
-      downloadBlob(await api.downloadTaxReceiptPdf(id));
-    } catch (err) {
-      setError(err.message || 'Could not download receipt');
-    } finally {
-      setDownloading('');
-    }
-  }
+  const downloadAll = () =>
+    runDownload('all', () => api.downloadTaxReceiptsPdf(), 'taxReceipts.downloadAllError');
+
+  const downloadOne = (id) =>
+    runDownload(id, () => api.downloadTaxReceiptPdf(id), 'taxReceipts.downloadOneError');
 
   return (
     <main className="container" style={{ paddingTop: '2rem', paddingBottom: '3rem' }}>
@@ -76,32 +119,34 @@ export default function TaxReceipts() {
         }}
       >
         <div>
-          <h1 style={{ fontSize: '1.6rem', fontWeight: 800, margin: 0 }}>Tax receipts</h1>
+          <h1 style={{ fontSize: '1.6rem', fontWeight: 800, margin: 0 }}>
+            {t('taxReceipts.title')}
+          </h1>
           <p style={{ color: 'var(--color-text-secondary)', margin: '0.35rem 0 0' }}>
-            Download contribution receipts for your records.
+            {t('taxReceipts.description')}
           </p>
         </div>
         {receipts.length > 0 && (
           <button
             type="button"
             className="btn-primary"
-            disabled={downloading === 'all'}
+            disabled={busyKeys.has('all')}
             onClick={downloadAll}
           >
-            {downloading === 'all' ? 'Preparing...' : 'Download all PDFs'}
+            {busyKeys.has('all') ? t('taxReceipts.preparing') : t('taxReceipts.downloadAll')}
           </button>
         )}
       </div>
 
-      {error && <p className="alert alert--error">{error}</p>}
+      {error && <p className="alert alert--error">{error.message || t(error.key)}</p>}
 
       {loading ? (
-        <p style={{ color: 'var(--color-text-hint)' }}>Loading receipts...</p>
+        <p style={{ color: 'var(--color-text-hint)' }}>{t('taxReceipts.loading')}</p>
       ) : receipts.length === 0 ? (
         <p className="alert alert--info">
-          No contribution receipts are available yet.{' '}
+          {t('taxReceipts.empty')}{' '}
           <Link to="/discover" style={{ color: 'var(--color-accent)', fontWeight: 600 }}>
-            Browse campaigns
+            {t('taxReceipts.browseCampaigns')}
           </Link>
           .
         </p>
@@ -125,10 +170,15 @@ export default function TaxReceipts() {
                     {receipt.campaign_title}
                   </Link>
                   <div style={{ marginTop: '0.35rem', color: 'var(--color-text-primary)' }}>
-                    {Number(receipt.amount).toLocaleString()} {receipt.asset}
+                    {Number(receipt.amount).toLocaleString(locale)} {receipt.asset}
                   </div>
                   <div style={{ fontSize: '0.84rem', color: 'var(--color-text-secondary)' }}>
-                    {new Date(receipt.created_at).toLocaleString()} | {receipt.campaign_status}
+                    {[
+                      formatReceiptDate(receipt.created_at, locale),
+                      t(receiptStatusKey(receipt.campaign_status)),
+                    ]
+                      .filter(Boolean)
+                      .join(' | ')}
                   </div>
                   {receipt.tx_hash && (
                     <a
@@ -142,17 +192,19 @@ export default function TaxReceipts() {
                         marginTop: '0.35rem',
                       }}
                     >
-                      View transaction
+                      {t('taxReceipts.viewTransaction')}
                     </a>
                   )}
                 </div>
                 <button
                   type="button"
-                  disabled={downloading === receipt.id}
+                  disabled={busyKeys.has(receipt.id)}
                   onClick={() => downloadOne(receipt.id)}
                   style={{ alignSelf: 'flex-start' }}
                 >
-                  {downloading === receipt.id ? 'Preparing...' : 'Download PDF'}
+                  {busyKeys.has(receipt.id)
+                    ? t('taxReceipts.preparing')
+                    : t('taxReceipts.downloadOne')}
                 </button>
               </div>
             </article>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
 import CampaignStatusBadge from './CampaignStatusBadge';
@@ -13,13 +13,33 @@ export default function FollowedCampaigns() {
   const [campaigns, setCampaigns] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const loadRequest = useRef(0);
 
-  useEffect(() => {
+  function loadCampaigns() {
+    const request = ++loadRequest.current;
+    setLoading(true);
+    setLoadError('');
     api
       .getFollowedCampaigns()
-      .then(setCampaigns)
-      .catch((err) => setError(err.message || 'Could not load followed campaigns'))
-      .finally(() => setLoading(false));
+      .then((result) => {
+        if (request === loadRequest.current) setCampaigns(Array.isArray(result) ? result : []);
+      })
+      .catch((err) => {
+        if (request === loadRequest.current) {
+          setLoadError(err.message || 'Could not load followed campaigns');
+        }
+      })
+      .finally(() => {
+        if (request === loadRequest.current) setLoading(false);
+      });
+  }
+
+  useEffect(() => {
+    loadCampaigns();
+    return () => {
+      loadRequest.current += 1;
+    };
   }, []);
 
   async function togglePreference(campaignId, key, value) {
@@ -41,18 +61,45 @@ export default function FollowedCampaigns() {
   }
 
   async function unfollow(campaignId) {
-    const previous = campaigns;
-    setCampaigns((prev) => prev.filter((campaign) => campaign.id !== campaignId));
+    let removed = null;
+    let removedIndex = -1;
+    setCampaigns((prev) => {
+      removedIndex = prev.findIndex((campaign) => campaign.id === campaignId);
+      removed = removedIndex >= 0 ? prev[removedIndex] : null;
+      return prev.filter((campaign) => campaign.id !== campaignId);
+    });
     try {
       await api.unfollowCampaign(campaignId);
     } catch (err) {
-      setCampaigns(previous);
+      setCampaigns((prev) => {
+        if (!removed || prev.some((campaign) => campaign.id === campaignId)) return prev;
+        const next = [...prev];
+        const insertAt = Math.min(Math.max(removedIndex, 0), next.length);
+        next.splice(insertAt, 0, removed);
+        return next;
+      });
       setError(err.message || 'Could not unfollow campaign');
     }
   }
 
   if (loading) {
     return <p style={{ color: 'var(--color-text-hint)' }}>Loading followed campaigns…</p>;
+  }
+
+  if (loadError) {
+    return (
+      <div className="alert alert--error" role="alert">
+        <p>{loadError}</p>
+        <button
+          type="button"
+          className="btn-secondary"
+          style={{ marginTop: '0.5rem' }}
+          onClick={loadCampaigns}
+        >
+          Retry
+        </button>
+      </div>
+    );
   }
 
   if (!campaigns.length) {

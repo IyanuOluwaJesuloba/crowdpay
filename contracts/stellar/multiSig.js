@@ -20,8 +20,9 @@
  */
 
 try {
-  // Optional: the example CLIs also read plain environment variables.
-  require("dotenv").config({ path: "../../backend/.env" });
+  require("dotenv").config({
+    path: require("path").join(__dirname, "../../backend/.env"),
+  });
 } catch {
   // dotenv is not installed for every checkout; the process env still works.
 }
@@ -32,33 +33,17 @@ const {
   Transaction,
   Operation,
   Asset,
-  Networks,
   BASE_FEE,
-  Horizon,
 } = require("./sdk").loadStellarSdk();
+const {
+  getHorizonServer,
+  getNetworkPassphrase,
+  createUsdcAsset,
+  resolveOptions,
+} = require("./horizon");
 
 // Authoritative values live in backend/src/config/constants.js
 const TX_TIMEOUT_WITHDRAWAL_S = 300; // 5 minutes for standalone CLI script; backend uses 7-day TX_TIMEOUT_WITHDRAWAL_S
-
-const networkPassphrase = Networks.TESTNET;
-
-let horizonServer = null;
-
-/** Lazily create the Horizon client so importing this module never hits the network. */
-function getServer() {
-  if (!horizonServer) {
-    horizonServer = new Horizon.Server(
-      process.env.STELLAR_HORIZON_URL || "https://horizon-testnet.stellar.org",
-    );
-  }
-  return horizonServer;
-}
-
-function resolveAsset(assetCode) {
-  return assetCode === "XLM"
-    ? Asset.native()
-    : new Asset("USDC", process.env.USDC_ISSUER);
-}
 
 /**
  * Build the unsigned withdrawal transaction the creator signs.
@@ -69,14 +54,16 @@ async function buildWithdrawal(
   destPublicKey,
   amount,
   assetCode,
-  server = getServer(),
+  options = {},
 ) {
+  const config = resolveOptions(options);
+  const server = getHorizonServer(config);
   const account = await server.loadAccount(walletPublicKey);
-  const asset = resolveAsset(assetCode);
+  const asset = assetCode === "XLM" ? Asset.native() : createUsdcAsset(config);
 
   const tx = new TransactionBuilder(account, {
     fee: BASE_FEE,
-    networkPassphrase,
+    networkPassphrase: getNetworkPassphrase(config),
   })
     .addOperation(
       Operation.payment({
@@ -96,8 +83,9 @@ async function buildWithdrawal(
 }
 
 /** Add one signature and return the signed XDR. */
-function signTransaction(xdr, signerSecret) {
-  const tx = new Transaction(xdr, networkPassphrase);
+function signTransaction(xdr, signerSecret, options = {}) {
+  const config = resolveOptions(options);
+  const tx = new Transaction(xdr, getNetworkPassphrase(config));
   const keypair = Keypair.fromSecret(signerSecret);
   tx.sign(keypair);
   const signed = tx.toXDR();
@@ -107,9 +95,13 @@ function signTransaction(xdr, signerSecret) {
 }
 
 /** Add the platform signature and submit. */
-async function submitTransaction(xdr, server = getServer()) {
-  const tx = new Transaction(xdr, networkPassphrase);
-  const platformKeypair = Keypair.fromSecret(process.env.PLATFORM_SECRET_KEY);
+async function submitTransaction(xdr, options = {}) {
+  const config = resolveOptions(options);
+  const server = getHorizonServer(config);
+  const tx = new Transaction(xdr, getNetworkPassphrase(config));
+  const platformKeypair = Keypair.fromSecret(
+    config.platformSecret || process.env.PLATFORM_SECRET_KEY,
+  );
   tx.sign(platformKeypair);
 
   const result = await server.submitTransaction(tx);
@@ -118,12 +110,14 @@ async function submitTransaction(xdr, server = getServer()) {
   return result;
 }
 
-module.exports = {
-  TX_TIMEOUT_WITHDRAWAL_S,
-  buildWithdrawal,
-  signTransaction,
-  submitTransaction,
-};
+function createClient(options = {}) {
+  return {
+    buildWithdrawal: (...args) => buildWithdrawal(...args, options),
+    signTransaction: (...args) => signTransaction(...args, options),
+    submitTransaction: (...args) => submitTransaction(...args, options),
+    getServer: (overrides) => getHorizonServer({ ...options, ...overrides }),
+  };
+}
 
 if (require.main === module) {
   const [, , flag, ...args] = process.argv;
@@ -141,3 +135,12 @@ if (require.main === module) {
     console.log("  node multiSig.js --submit <signedXdr>");
   }
 }
+
+module.exports = {
+  TX_TIMEOUT_WITHDRAWAL_S,
+  buildWithdrawal,
+  signTransaction,
+  submitTransaction,
+  createClient,
+  getServer: getHorizonServer,
+};
