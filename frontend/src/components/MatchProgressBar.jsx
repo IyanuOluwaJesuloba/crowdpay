@@ -22,8 +22,9 @@ export function MatchProgressBar({ campaignId, totalPledged, totalMatched, match
   const matched = typeof totalMatched === 'bigint' ? Number(totalMatched) : totalMatched;
 
   const percentage = pledged > 0 ? (matched * 100) / pledged : 0;
+  const cappedPercentage = Math.min(percentage, 100);
 
-  const percentageDisplay = Math.min(percentage, 100).toFixed(0);
+  const percentageDisplay = cappedPercentage.toFixed(0);
   const matchRatioDisplay = matchRatio % 1 === 0 ? matchRatio : matchRatio.toFixed(1);
 
   return (
@@ -47,7 +48,7 @@ export function MatchProgressBar({ campaignId, totalPledged, totalMatched, match
 
       <div
         role="progressbar"
-        aria-valuenow={Number(percentage.toFixed(0))}
+        aria-valuenow={Number(cappedPercentage.toFixed(0))}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-label={`${percentageDisplay}% of sponsor matching pool used`}

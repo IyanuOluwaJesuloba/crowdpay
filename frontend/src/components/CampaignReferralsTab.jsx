@@ -7,12 +7,22 @@ export default function CampaignReferralsTab({ campaignId, assetType }) {
 
   useEffect(() => {
     if (!campaignId) return;
+    let ignore = false;
+    setData(null);
+    setError('');
     api
       .getCampaignReferralCommissions(campaignId)
-      .then(setData)
-      .catch((err) =>
-        setError(err.status === 404 ? 'not_enabled' : err.message || 'Failed to load referrals')
-      );
+      .then((res) => {
+        if (!ignore) setData(res);
+      })
+      .catch((err) => {
+        if (!ignore) {
+          setError(err.status === 404 ? 'not_enabled' : err.message || 'Failed to load referrals');
+        }
+      });
+    return () => {
+      ignore = true;
+    };
   }, [campaignId]);
 
   if (error === 'not_enabled') {

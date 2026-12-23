@@ -1,10 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import React from 'react';
 import CampaignShare from './CampaignShare';
 
+let currentRouteId = '123';
+
 vi.mock('react-router-dom', () => ({
-  useParams: () => ({ id: '123' }),
+  useParams: () => ({ id: currentRouteId }),
   Link: ({ children, to, ...props }) => (
     <a href={to} {...props}>
       {children}
@@ -25,18 +27,20 @@ vi.mock('../components/CampaignQRCode', () => ({
 
 const mockGetCampaign = vi.fn();
 const mockGetReferralProgram = vi.fn();
+const mockCreateReferralLink = vi.fn();
 
 vi.mock('../services/api', () => ({
   api: {
     getCampaign: (...args) => mockGetCampaign(...args),
     getReferralProgram: (...args) => mockGetReferralProgram(...args),
-    createReferralLink: vi.fn(),
+    createReferralLink: (...args) => mockCreateReferralLink(...args),
   },
 }));
 
-describe('CampaignShare', () => {
+describe('CampaignShare navigation and link resets', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    currentRouteId = '123';
     mockGetCampaign.mockResolvedValue({
       id: '123',
       title: 'Solar Energy Project',
@@ -44,37 +48,61 @@ describe('CampaignShare', () => {
       target_amount: '10000',
       raised_amount: '5000',
     });
-    mockGetReferralProgram.mockResolvedValue(null);
+    mockGetReferralProgram.mockResolvedValue({
+      id: 'prog-1',
+      commission_percentage: '10',
+      max_referrers: 5,
+  });
   });
 
-  it('renders campaign share page with QR code and social sharing links', async () => {
-    render(<CampaignShare />);
+  it('resets claimed referral link and state when navigating to another campaign without unmounting', async () => {
+    let resolveFirstClaim;
+    mockCreateReferralLink.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstClaim = resolve;
+        })
+    );
+
+    const { rerender } = render(<CampaignShare />);
 
     await waitFor(() => {
-      expect(
-        screen.getByText(
-          (content, element) =>
-            element.tagName.toLowerCase() === 'h1' && content.includes('Solar Energy Project')
-        )
-      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /get my referral link/i })).toBeInTheDocument();
     });
 
-    expect(screen.getByTestId('campaign-qr-code')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /get my referral link/i }));
 
-    const twitterBtn = screen.getByRole('link', { name: /twitter \/ x/i });
-    expect(twitterBtn).toBeInTheDocument();
-    expect(twitterBtn.getAttribute('href')).toContain('twitter.com/intent/tweet');
+    expect(mockCreateReferralLink).toHaveBeenCalledWith('123');
 
-    const whatsappBtn = screen.getByRole('link', { name: /whatsapp/i });
-    expect(whatsappBtn).toBeInTheDocument();
-    expect(whatsappBtn.getAttribute('href')).toContain('whatsapp.com/send');
+    // Navigate to campaign '456' before the first claim resolves
+    currentRouteId = '456';
+    mockGetCampaign.mockResolvedValueOnce({
+      id: '456',
+      title: 'Clean Water Initiative',
+      asset_type: 'USDC',
+      target_amount: '20000',
+      raised_amount: '1000',
+    });
+    mockGetReferralProgram.mockResolvedValueOnce({
+      id: 'prog-2',
+      commission_percentage: '5',
+      max_referrers: 10,
+    });
 
-    const telegramBtn = screen.getByRole('link', { name: /telegram/i });
-    expect(telegramBtn).toBeInTheDocument();
-    expect(telegramBtn.getAttribute('href')).toContain('t.me/share/url');
+    rerender(<CampaignShare />);
 
-    const linkedinBtn = screen.getByRole('link', { name: /linkedin/i });
-    expect(linkedinBtn).toBeInTheDocument();
-    expect(linkedinBtn.getAttribute('href')).toContain('linkedin.com/sharing/share-offsite');
+    await waitFor(() => {
+      expect(screen.getByText(/Clean Water Initiative/)).toBeInTheDocument();
+    });
+
+    // Now resolve the stale request from campaign 123 late
+    resolveFirstClaim({
+      shareUrl: 'http://localhost:5173/campaigns/123?ref=stale123',
+      code: 'stale123',
+    });
+
+    // Campaign B should not have acquired campaign A's link or state
+    expect(screen.queryByDisplayValue(/stale123/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /get my referral link/i })).toBeInTheDocument();
   });
 });

@@ -35,7 +35,7 @@ export default function WithdrawalHistoryTimeline({ campaignId, token }) {
       .finally(() => setLoading(false));
   }, [campaignId, status, sort, token]);
 
-  const totalReleased = useMemo(
+  const filteredReleased = useMemo(
     () =>
       rows
         .filter((row) => row.status === 'submitted')
@@ -56,8 +56,10 @@ export default function WithdrawalHistoryTimeline({ campaignId, token }) {
           </p>
         </div>
         <div style={styles.summary}>
-          <span style={styles.summaryLabel}>Released</span>
-          <strong>{totalReleased.toLocaleString()}</strong>
+          <span style={styles.summaryLabel}>
+            {status === 'all' ? 'Released (All)' : `Released (${status})`}
+          </span>
+          <strong>{filteredReleased.toLocaleString()}</strong>
         </div>
       </div>
 

@@ -5,9 +5,9 @@ import { api } from '../services/api';
 
 const MAX_CHARS = 500;
 
-export default function ThankYouModal({ campaignId, contribution, onClose, onSent }) {
+export default function ThankYouModal({ campaignId, contribution, onClose, onSent, initialMessage = '' }) {
   const { t } = useTranslation();
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(initialMessage);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const modalRef = useRef(null);
@@ -72,12 +72,17 @@ export default function ThankYouModal({ campaignId, contribution, onClose, onSen
         )}
 
         <form onSubmit={handleSubmit}>
+          <label htmlFor="thank-you-message" style={{ display: 'block', marginBottom: '0.35rem', fontWeight: 600, fontSize: '0.88rem' }}>
+            {t('thankYou.messageLabel', 'Thank you message')}
+          </label>
           <textarea
+            id="thank-you-message"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             placeholder={t('thankYou.placeholder')}
             maxLength={MAX_CHARS}
             rows={4}
+            aria-describedby="thank-you-char-count"
             style={{
               width: '100%',
               padding: '0.65rem',
@@ -98,6 +103,7 @@ export default function ThankYouModal({ campaignId, contribution, onClose, onSen
             }}
           >
             <span
+              id="thank-you-char-count"
               style={{
                 fontSize: '0.78rem',
                 color: charsLeft < 0 ? 'var(--color-danger, #e53e3e)' : 'var(--color-text-hint)',

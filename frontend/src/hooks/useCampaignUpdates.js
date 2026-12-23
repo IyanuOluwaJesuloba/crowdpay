@@ -9,15 +9,22 @@ export function useCampaignUpdates({ campaignId, user = null }) {
   const [updateForm, setUpdateForm] = useState({ title: '', body: '' });
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updatesError, setUpdatesError] = useState('');
+  const [updatesLoadError, setUpdatesLoadError] = useState(null);
+  const [updatesLoading, setUpdatesLoading] = useState(true);
   const [editingUpdateId, setEditingUpdateId] = useState(null);
 
   const fetchUpdates = useCallback(async () => {
     if (!campaignId) return;
+    setUpdatesLoading(true);
+    setUpdatesLoadError(null);
     try {
       const data = await api.getCampaignUpdates(campaignId, { limit: 20 });
       setUpdates(Array.isArray(data) ? data : []);
-    } catch {
-      setUpdates([]);
+      setUpdatesLoadError(null);
+    } catch (err) {
+      setUpdatesLoadError(err?.message || 'Could not load campaign updates');
+    } finally {
+      setUpdatesLoading(false);
     }
   }, [campaignId]);
 
@@ -100,6 +107,8 @@ export function useCampaignUpdates({ campaignId, user = null }) {
     startEditUpdate,
     cancelEditUpdate,
     reloadUpdates: fetchUpdates,
+    updatesLoadError,
+    updatesLoading,
   };
 }
 

@@ -146,10 +146,91 @@ describe('NotificationSettings — per-campaign overrides (#961)', () => {
     expect(api.getNotificationPreferences).toHaveBeenCalledTimes(1);
   });
 
+  it('shows unsubscribe failure and loads preferences with a link back to settings', async () => {
+    api.unsubscribeEmail.mockRejectedValue(new Error('Unsubscribe link expired'));
+    api.getMyCommunicationPreferences.mockResolvedValue({ campaigns: [] });
+
+    renderWithProviders(<NotificationSettings />, {
+      route: '/settings/notifications?email=alice%40example.com&category=marketing&sig=invalid',
+    });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unsubscribe link expired');
+    expect(await screen.findByRole('heading', { name: 'Email Notifications' })).toBeInTheDocument();
+    expect(api.getNotificationPreferences).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByRole('link', { name: 'Open notification preferences' }));
+
+    await waitFor(() => expect(api.getNotificationPreferences).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('heading', { name: 'Email Notifications' })).toBeInTheDocument();
+  });
+
   it('renders the per-campaign section heading', async () => {
     api.getMyCommunicationPreferences.mockResolvedValue({ campaigns: [] });
     renderWithProviders(<NotificationSettings />);
 
     expect(await screen.findByRole('heading', { name: SECTION_HEADING })).toBeInTheDocument();
+  });
+});
+
+describe('NotificationSettings — ordered preference saves', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.getNotificationPreferences.mockResolvedValue(DEFAULTS);
+    api.getMyCommunicationPreferences.mockResolvedValue({ campaigns: [] });
+  });
+
+  it('keeps later toggle and preset choices when an earlier save is delayed and fails', async () => {
+    let rejectFirstSave;
+    api.updateNotificationPreference
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirstSave = reject;
+          })
+      )
+      .mockResolvedValue({});
+
+    renderWithProviders(<NotificationSettings />);
+    const user = userEvent.setup();
+    const checkboxes = await screen.findAllByRole('checkbox');
+
+    await user.click(checkboxes[0]);
+    await waitFor(() => expect(api.updateNotificationPreference).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: 'Email me everything' }));
+    await user.click(checkboxes[1]);
+
+    // Saves are issued in intent order; later choices remain optimistic while
+    // the first request is still pending.
+    expect(api.updateNotificationPreference).toHaveBeenCalledTimes(1);
+    expect(checkboxes[0]).toBeChecked();
+    expect(checkboxes[1]).not.toBeChecked();
+
+    rejectFirstSave(new Error('Network error'));
+
+    await waitFor(() => expect(api.updateNotificationPreference).toHaveBeenCalledTimes(3));
+    expect(api.updateNotificationPreference).toHaveBeenLastCalledWith({
+      campaign_updates: true,
+      refunds: false,
+      disputes: true,
+      milestones: true,
+      marketing: true,
+      category_digest: true,
+    });
+    expect(checkboxes[0]).toBeChecked();
+    expect(checkboxes[1]).not.toBeChecked();
+  });
+
+  it('restores the confirmed preference if the latest save fails', async () => {
+    api.updateNotificationPreference.mockRejectedValueOnce(new Error('Save failed'));
+    renderWithProviders(<NotificationSettings />);
+    const user = userEvent.setup();
+    const [campaignUpdates] = await screen.findAllByRole('checkbox');
+    expect(campaignUpdates).toBeChecked();
+
+    await user.click(campaignUpdates);
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Save failed', 'error'));
+    expect(api.updateNotificationPreference).toHaveBeenCalledTimes(1);
+    expect(campaignUpdates).toBeChecked();
   });
 });

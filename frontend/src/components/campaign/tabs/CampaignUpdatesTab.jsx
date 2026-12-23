@@ -41,10 +41,51 @@ export default function CampaignUpdatesTab({
   startEditUpdate,
   maxBodyLength = 5000,
   warnThreshold = 4500,
+  updatesLoadError = null,
+  updatesLoading = false,
+  reloadUpdates,
 }) {
   return (
     <div style={{ marginBottom: '2rem' }}>
       <h2 style={styles.sectionTitle}>Updates ({updates.length})</h2>
+
+      {updatesLoadError && (
+        <div
+          className="campaign-card"
+          style={{
+            marginBottom: '1rem',
+            borderLeft: '4px solid var(--color-status-error)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+          }}
+        >
+          <div>
+            <strong style={{ display: 'block', color: 'var(--color-status-error)' }}>
+              Failed to load updates
+            </strong>
+            <p style={{ margin: '0.25rem 0 0', fontSize: '0.9rem', color: 'var(--color-text-muted)' }}>
+              {updatesLoadError}
+            </p>
+          </div>
+          {reloadUpdates && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={reloadUpdates}
+              style={{ padding: '0.3rem 0.8rem', fontSize: '0.85rem' }}
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
+      {updatesLoading && !updatesLoadError && updates.length === 0 && (
+        <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>Loading updates...</p>
+      )}
 
       {canPostUpdate && (
         <form
@@ -127,11 +168,11 @@ export default function CampaignUpdatesTab({
         </form>
       )}
 
-      {updates.length === 0 ? (
+      {!updatesLoading && !updatesLoadError && updates.length === 0 ? (
         <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem' }}>
           No updates posted yet.
         </p>
-      ) : (
+      ) : updates.length > 0 ? (
         <div style={{ display: 'grid', gap: '1rem' }}>
           {updates.map((update) => (
             <article key={update.id} className="campaign-card">
@@ -202,7 +243,7 @@ export default function CampaignUpdatesTab({
             </article>
           ))}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -147,7 +147,8 @@ router.get(
   '/me/campaigns',
   requireAuth,
   asyncHandler(async (req, res) => {
-    const campaigns = await listCreatorCampaigns(req.user.userId);
+    const { page, limit, fields } = req.query;
+    const campaigns = await listCreatorCampaigns(req.user.userId, { page, limit, fields });
     res.json(campaigns);
   })
 );

@@ -70,29 +70,57 @@ export default function CreatorAnalytics() {
   const [overview, setOverview] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
   const [benchmarks, setBenchmarks] = useState(null);
+  const [benchmarkError, setBenchmarkError] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [sortField, setSortField] = useState('goal_pct');
   const [sortDir, setSortDir] = useState('desc');
+  const [campaignPage, setCampaignPage] = useState(1);
+  const [campaignTotal, setCampaignTotal] = useState(0);
 
   const isCreator = user?.role === 'creator' || user?.role === 'admin';
+
+  function fetchBenchmarks() {
+    setBenchmarkError(false);
+    api
+      .getCreatorBenchmarks()
+      .then((bm) => setBenchmarks(bm))
+      .catch(() => setBenchmarkError(true));
+  }
 
   useEffect(() => {
     if (!user || !isCreator) return;
     setLoading(true);
-    Promise.all([
-      api.getCreatorAnalyticsOverview(),
-      api.getMyCampaigns({ limit: 50 }),
-      api.getCreatorBenchmarks(),
-    ])
-      .then(([ov, campRes, bm]) => {
+    Promise.all([api.getCreatorAnalyticsOverview(), api.getMyCampaigns({ limit: 50 })])
+      .then(([ov, campRes]) => {
         setOverview(ov);
-        setCampaigns(Array.isArray(campRes) ? campRes : campRes?.data || []);
-        setBenchmarks(bm);
+        const initialCampaigns = Array.isArray(campRes) ? campRes : campRes?.data || [];
+        setCampaigns(initialCampaigns);
+        setCampaignPage(campRes?.pagination?.page || 1);
+        setCampaignTotal(campRes?.pagination?.total ?? initialCampaigns.length);
       })
       .catch((err) => setError(err.message || 'Failed to load analytics'))
       .finally(() => setLoading(false));
+    fetchBenchmarks();
   }, [user, isCreator]);
+
+  function loadMoreCampaigns() {
+    const nextPage = campaignPage + 1;
+    setLoadingMore(true);
+    api.getMyCampaigns({ page: nextPage, limit: 50 })
+      .then((campRes) => {
+        if (Array.isArray(campRes) || !campRes?.pagination) return;
+        setCampaigns((current) => {
+          const knownIds = new Set(current.map((campaign) => campaign.id));
+          return [...current, ...(campRes.data || []).filter((campaign) => !knownIds.has(campaign.id))];
+        });
+        setCampaignPage(campRes.pagination.page);
+        setCampaignTotal(campRes.pagination.total);
+      })
+      .catch((err) => setError(err.message || 'Failed to load more campaigns'))
+      .finally(() => setLoadingMore(false));
+  }
 
   if (!ready) return null;
   if (!user) return <Navigate to="/login" replace />;
@@ -299,7 +327,12 @@ export default function CreatorAnalytics() {
 
       {campaigns.length > 0 && !loading && (
         <div className="campaign-card" style={{ minHeight: 'auto', marginBottom: '1.25rem' }}>
-          <strong style={{ display: 'block', marginBottom: '0.6rem' }}>Campaign Performance</strong>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+            <strong>Campaign Performance</strong>
+            <span style={{ fontSize: '0.82rem', color: 'var(--color-text-hint)' }}>
+              Showing {campaigns.length} of {campaignTotal} campaigns
+            </span>
+          </div>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
               <thead>
@@ -352,10 +385,32 @@ export default function CreatorAnalytics() {
               </tbody>
             </table>
           </div>
+          {campaigns.length < campaignTotal && (
+            <button
+              type="button"
+              onClick={loadMoreCampaigns}
+              disabled={loadingMore}
+              style={{ marginTop: '0.75rem' }}
+            >
+              {loadingMore ? t('common.loading') : 'Load more campaigns'}
+            </button>
+          )}
         </div>
       )}
 
-      {benchmarks && !loading && benchmarkComparisons.length > 0 && (
+      {benchmarkError && !loading && (
+        <div className="campaign-card" style={{ minHeight: 'auto' }}>
+          <strong style={{ display: 'block', marginBottom: '0.4rem' }}>Platform Benchmarks</strong>
+          <p style={{ fontSize: '0.88rem', color: 'var(--color-text-hint)', marginBottom: '0.6rem' }}>
+            Benchmark data could not be loaded.
+          </p>
+          <button type="button" onClick={fetchBenchmarks}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      {benchmarks && !benchmarkError && !loading && benchmarkComparisons.length > 0 && (
         <div className="campaign-card" style={{ minHeight: 'auto' }}>
           <strong style={{ display: 'block', marginBottom: '0.6rem' }}>Platform Benchmarks</strong>
           <p

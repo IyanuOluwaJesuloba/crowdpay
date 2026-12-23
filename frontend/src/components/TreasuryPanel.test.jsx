@@ -46,6 +46,22 @@ beforeEach(() => {
 });
 
 describe('TreasuryPanel', () => {
+  it('uses network-specific explorer URL and preserves explicit override', async () => {
+    getTreasuryStatus.mockResolvedValue(status());
+    const { rerender } = render(<TreasuryTransparencyPanel campaignId="c-1" />);
+    await waitFor(() => expect(screen.getByRole('link', { name: /View the contract on Stellar Expert/i })).toBeInTheDocument());
+    expect(screen.getByRole('link', { name: /View the contract on Stellar Expert/i })).toHaveAttribute(
+      'href',
+      expect.stringContaining('stellar.expert/explorer/')
+    );
+
+    rerender(<TreasuryTransparencyPanel campaignId="c-1" explorerBase="https://custom.explorer/contract" />);
+    expect(screen.getByRole('link', { name: /View the contract on Stellar Expert/i })).toHaveAttribute(
+      'href',
+      'https://custom.explorer/contract/CTREASURY123'
+    );
+  });
+
   it('shows balances and the policy the contract holds', async () => {
     getTreasuryStatus.mockResolvedValue(status());
     render(<TreasuryPanel campaignId="c-1" assetType="USDC" />);

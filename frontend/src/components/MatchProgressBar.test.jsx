@@ -126,6 +126,34 @@ describe('MatchProgressBar', () => {
     expect(progressBar).toHaveAttribute('aria-valuemax', '100');
     expect(progressBar).toHaveAttribute('aria-label');
   });
+
+  it('MatchProgressBar_caps_fully_used_and_over_pool_fixtures_at_100_for_accessibility', () => {
+    // Fully used fixture (1000 matched of 1000 pledged)
+    const { container: containerFullyUsed } = render(
+      <MatchProgressBar
+        campaignId="campaign-1"
+        totalPledged={1000}
+        totalMatched={1000}
+        matchRatio={1.0}
+      />
+    );
+    const pbFullyUsed = containerFullyUsed.querySelector('[role="progressbar"]');
+    expect(pbFullyUsed).toHaveAttribute('aria-valuenow', '100');
+    expect(pbFullyUsed).toHaveAttribute('aria-label', '100% of sponsor matching pool used');
+
+    // Over-pool fixture (1200 matched of 1000 pledged)
+    const { container: containerOverPool } = render(
+      <MatchProgressBar
+        campaignId="campaign-1"
+        totalPledged={1000}
+        totalMatched={1200}
+        matchRatio={1.0}
+      />
+    );
+    const pbOverPool = containerOverPool.querySelector('[role="progressbar"]');
+    expect(pbOverPool).toHaveAttribute('aria-valuenow', '100');
+    expect(pbOverPool).toHaveAttribute('aria-label', '100% of sponsor matching pool used');
+  });
 });
 
 describe('SponsorBadgesRow', () => {

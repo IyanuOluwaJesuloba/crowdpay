@@ -36,7 +36,11 @@ export function TreasuryTransparencyPanel({ campaignId, assetType = 'USDC', expl
   if (error) return <p style={{ color: 'var(--color-danger)' }}>{error}</p>;
   if (!status) return <p style={{ color: 'var(--color-text-muted)' }}>Loading treasury…</p>;
 
-  const explorer = `${explorerBase || 'https://stellar.expert/explorer/testnet/contract'}/${status.contractId}`;
+  const stellarNetwork = import.meta.env.VITE_STELLAR_NETWORK || 'testnet';
+  const defaultExplorerBase = stellarNetwork === 'mainnet'
+    ? 'https://stellar.expert/explorer/public/contract'
+    : 'https://stellar.expert/explorer/testnet/contract';
+  const explorer = `${explorerBase || defaultExplorerBase}/${status.contractId}`;
 
   return (
     <section aria-label="Treasury transparency">

@@ -913,5 +913,32 @@
     "exportRateLimitGuidance": "Trop de demandes de téléchargement ont été effectuées récemment. Patientez avant de réessayer : vos graphiques analytiques restent disponibles.",
     "exportFailed": "L'exportation a échoué. Veuillez réessayer.",
     "reportDownloadFailed": "Le téléchargement du rapport a échoué. Veuillez réessayer."
+  },
+  "creatorChecklist": {
+    "ariaLabel": "Liste de démarrage du créateur de campagne",
+    "title": "Liste de configuration du créateur",
+    "subtitle": "Terminez ces étapes pour lancer votre première campagne et commencer à recevoir des contributions.",
+    "dismiss": "Masquer",
+    "progressLabel": "Progression de la liste de configuration du créateur",
+    "progressText_one": "{{count}} étape sur {{total}} terminée",
+    "progressText_other": "{{count}} étapes sur {{total}} terminées",
+    "completed": "Terminée",
+    "incomplete": "Non terminée",
+    "hintPrefix": "Vous pouvez rouvrir cette liste à tout moment depuis ",
+    "hintLink": "les paramètres du compte",
+    "hintSuffix": ".",
+    "items": {
+      "profile": "Compléter le profil",
+      "wallet": "Connecter le portefeuille Stellar",
+      "kyc": "Terminer la vérification KYC",
+      "create": "Créer la première campagne",
+      "goal": "Définir l'objectif de financement et la date limite",
+      "media": "Ajouter la description et les médias de la campagne",
+      "launch": "Aperçu et lancement"
+    }
+  },
+  "impactReport": {
+    "publishedOn": "Publié le {{date}}",
+    "achievedOn": "Atteint le {{date}}"
   }
 }

@@ -54,4 +54,47 @@ describe('CampaignReferralsTab', () => {
 
     expect(await screen.findByText(/Referrals are not enabled/i)).toBeInTheDocument();
   });
+
+  it('resets data/error and ignores stale responses when campaignId changes', async () => {
+    let resolveFirst;
+    const firstPromise = new Promise((resolve) => {
+      resolveFirst = resolve;
+    });
+
+    apiMocks.getCampaignReferralCommissions.mockImplementation((id) => {
+      if (id === 'camp-1') return firstPromise;
+      return Promise.resolve({
+        program: { commission_percentage: 15, max_referrers: 10, referrer_count: 1 },
+        referrers: [
+          {
+            referral_link_id: 'link-3',
+            code: 'xyz987',
+            referrer_name: 'Charlie',
+            contribution_count: 5,
+            referred_amount: '500.0000000',
+            commission_owed: '75.0000000',
+          },
+        ],
+      });
+    });
+
+    const { rerender } = renderWithProviders(
+      <CampaignReferralsTab campaignId="camp-1" assetType="USDC" />
+    );
+
+    expect(screen.getByText(/Loading referrals…/i)).toBeInTheDocument();
+
+    rerender(<CampaignReferralsTab campaignId="camp-2" assetType="USDC" />);
+
+    expect(await screen.findByText('Charlie')).toBeInTheDocument();
+    expect(screen.getByText('75.0000000 USDC')).toBeInTheDocument();
+
+    // Resolve stale first request later to verify it is ignored and does not overwrite camp-2 state
+    resolveFirst({
+      program: { commission_percentage: 10, max_referrers: 20, referrer_count: 0 },
+      referrers: [],
+    });
+
+    expect(screen.getByText('Charlie')).toBeInTheDocument();
+  });
 });

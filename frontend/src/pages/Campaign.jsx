@@ -372,39 +372,6 @@ export default function Campaign() {
     }
   }, [location.state]);
 
-  // Page title and SEO meta
-  useEffect(() => {
-    if (!campaign) return;
-    const tTitle = translation?.title || campaign.title;
-    const tDesc = translation?.description || campaign.description || '';
-    document.title = `${tTitle} | CrowdPay`;
-
-    const updateMeta = (name, content, property = false) => {
-      let el = document.querySelector(
-        property ? `meta[property="${name}"]` : `meta[name="${name}"]`
-      );
-      if (!el) {
-        el = document.createElement('meta');
-        if (property) el.setAttribute('property', name);
-        else el.setAttribute('name', name);
-        document.head.appendChild(el);
-      }
-      el.setAttribute('content', content);
-    };
-
-    updateMeta('description', tDesc);
-    updateMeta('og:title', tTitle, true);
-    updateMeta('og:description', tDesc, true);
-    updateMeta('og:url', window.location.href, true);
-    if (campaign.cover_image_url) {
-      updateMeta('og:image', campaign.cover_image_url, true);
-      updateMeta('twitter:image', campaign.cover_image_url);
-    }
-    updateMeta('twitter:card', 'summary_large_image');
-    updateMeta('twitter:title', tTitle);
-    updateMeta('twitter:description', tDesc);
-  }, [campaign, translation]);
-
   async function handleFreighterContribute() {
     try {
       const connected = await isConnected()
@@ -568,6 +535,74 @@ export default function Campaign() {
       setDeleteLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (!campaign) return;
+    const tTitle = translation?.title || campaign.title;
+    const tDesc = translation?.description || campaign.description || '';
+    const previousTitle = document.title;
+    const previousMeta = new Map();
+
+    const getMeta = (name, property = false) =>
+      document.querySelector(property ? `meta[property="${name}"]` : `meta[name="${name}"]`);
+
+    const rememberMeta = (name, property = false) => {
+      const key = `${property ? 'property' : 'name'}:${name}`;
+      if (previousMeta.has(key)) return;
+      const el = getMeta(name, property);
+      previousMeta.set(key, el ? { el, content: el.getAttribute('content') } : null);
+    };
+
+    const updateMeta = (name, content, property = false) => {
+      rememberMeta(name, property);
+      let el = getMeta(name, property);
+      if (!el) {
+        el = document.createElement('meta');
+        if (property) el.setAttribute('property', name);
+        else el.setAttribute('name', name);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    const baseUrl = import.meta.env.VITE_API_URL || window.location.origin;
+    const ogImageUrl = campaign.cover_image_url
+      || campaign.og_image_url
+      || `${baseUrl}/api/campaigns/${campaign.id}/og-image.png`;
+
+    document.title = `${tTitle} | CrowdPay`;
+
+    updateMeta('description', tDesc);
+    updateMeta('og:title', tTitle, true);
+    updateMeta('og:description', tDesc.slice(0, 160), true);
+    updateMeta('og:url', campaign.share_url || window.location.href, true);
+    updateMeta('og:image', ogImageUrl, true);
+    updateMeta('og:type', 'website', true);
+    updateMeta('twitter:card', 'summary_large_image');
+    updateMeta('twitter:title', tTitle);
+    updateMeta('twitter:description', tDesc);
+    if (ogImageUrl) updateMeta('twitter:image', ogImageUrl);
+
+    return () => {
+      document.title = previousTitle;
+      previousMeta.forEach((previous, key) => {
+        const separator = key.indexOf(':');
+        const kind = key.slice(0, separator);
+        const name = key.slice(separator + 1);
+        const property = kind === 'property';
+        const el = getMeta(name, property);
+        if (previous) {
+          if (el) el.setAttribute('content', previous.content);
+          else {
+            previous.el.setAttribute('content', previous.content);
+            document.head.appendChild(previous.el);
+          }
+        } else {
+          el?.remove();
+        }
+      });
+    };
+  }, [campaign, translation]);
 
   if (loadError && !campaign) {
     return (
@@ -786,7 +821,7 @@ export default function Campaign() {
 
       {campaign.wallet_mode === 'contract' && (
         <div style={{ ...styles.card, marginBottom: '1rem' }}>
-          <TreasuryTransparencyPanel campaignId={campaign.id} assetType={campaign.asset_type} />
+          <TreasuryTransparencyPanel campaignId={campaign.id} assetType={campaign.asset_type} explorerBase={import.meta.env.VITE_STELLAR_EXPLORER_URL || (import.meta.env.VITE_STELLAR_NETWORK === 'PUBLIC' ? 'https://stellar.expert/explorer/public' : 'https://stellar.expert/explorer/testnet')} />
         </div>
       )}
 

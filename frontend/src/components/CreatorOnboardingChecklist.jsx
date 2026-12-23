@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import {
   dismissCreatorChecklist,
   getCreatorChecklistProgress,
@@ -13,6 +14,7 @@ import { loadDraft } from '../lib/campaignDraft';
  * Progress is derived from already-loaded user/campaign state (no extra fetches).
  */
 export default function CreatorOnboardingChecklist({ user, campaigns = [], stats = null }) {
+  const { t } = useTranslation();
   const [dismissed, setDismissed] = useState(() => isCreatorChecklistDismissed());
 
   const draftForm = useMemo(() => {
@@ -39,18 +41,16 @@ export default function CreatorOnboardingChecklist({ user, campaigns = [], stats
   return (
     <section
       className="creator-checklist"
-      aria-label="Campaign creator onboarding checklist"
+      aria-label={t('creatorChecklist.ariaLabel')}
       data-testid="creator-onboarding-checklist"
     >
       <div className="creator-checklist__header">
         <div>
-          <h2 className="creator-checklist__title">Creator setup checklist</h2>
-          <p className="creator-checklist__subtitle">
-            Finish these steps to launch your first campaign and start receiving contributions.
-          </p>
+          <h2 className="creator-checklist__title">{t('creatorChecklist.title')}</h2>
+          <p className="creator-checklist__subtitle">{t('creatorChecklist.subtitle')}</p>
         </div>
         <button type="button" className="creator-checklist__dismiss" onClick={handleDismiss}>
-          Dismiss
+          {t('creatorChecklist.dismiss')}
         </button>
       </div>
 
@@ -58,11 +58,16 @@ export default function CreatorOnboardingChecklist({ user, campaigns = [], stats
         <div
           className="progress-bar"
           role="progressbar"
-          aria-label="Creator setup checklist progress"
+          aria-label={t('creatorChecklist.progressLabel')}
           aria-valuenow={progress.percent}
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuetext={`${progress.doneCount} of ${progress.total} steps complete`}
+          aria-valuetext={t(
+            progress.doneCount === 1
+              ? 'creatorChecklist.progressText_one'
+              : 'creatorChecklist.progressText_other',
+            { count: progress.doneCount, total: progress.total }
+          )}
         >
           <div
             className="progress-bar-fill"
@@ -81,18 +86,24 @@ export default function CreatorOnboardingChecklist({ user, campaigns = [], stats
               {item.done ? '✓' : ''}
             </span>
             {item.done ? (
-              <span className="creator-checklist__label">{item.label}</span>
+              <span className="creator-checklist__label">
+                {t(`creatorChecklist.items.${item.id}`)}
+              </span>
             ) : (
               <Link className="creator-checklist__link" to={item.href}>
-                {item.label}
+                {t(`creatorChecklist.items.${item.id}`)}
               </Link>
             )}
-            <span className="sr-only">{item.done ? 'Completed' : 'Incomplete'}</span>
+            <span className="sr-only">
+              {item.done ? t('creatorChecklist.completed') : t('creatorChecklist.incomplete')}
+            </span>
           </li>
         ))}
       </ul>
       <p className="creator-checklist__hint">
-        You can reopen this checklist anytime from <Link to="/profile">account settings</Link>.
+        {t('creatorChecklist.hintPrefix')}
+        <Link to="/profile">{t('creatorChecklist.hintLink')}</Link>
+        {t('creatorChecklist.hintSuffix')}
       </p>
     </section>
   );

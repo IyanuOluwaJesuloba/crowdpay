@@ -89,6 +89,7 @@ export default function ContributorIdentityPage() {
   const [loading, setLoading] = useState(true);
   const [registering, setRegistering] = useState(false);
   const [error, setError] = useState('');
+  const [kycError, setKycError] = useState('');
 
   const publicKey = user?.wallet_public_key;
 
@@ -124,13 +125,16 @@ export default function ContributorIdentityPage() {
   }
 
   async function handleStartKyc(/* attestationType */) {
+    setKycError('');
     try {
       const session = await api.startKyc();
       if (session.redirect_url) {
         window.location.href = session.redirect_url;
+      } else {
+        setKycError('Verification could not be started. Please try again.');
       }
     } catch (err) {
-      showToast(err.message || 'Could not start KYC', 'error');
+      setKycError(err.message || 'Verification could not be started. Please try again.');
     }
   }
 
@@ -253,6 +257,11 @@ export default function ContributorIdentityPage() {
               border: '1px solid var(--color-border)',
             }}
           >
+            {kycError && (
+              <div className="alert alert--warning" role="alert" style={{ marginBottom: '1rem' }}>
+                {kycError}
+              </div>
+            )}
             <AttestationsPanel attestations={profile.attestations} onStartKyc={handleStartKyc} />
           </section>
 

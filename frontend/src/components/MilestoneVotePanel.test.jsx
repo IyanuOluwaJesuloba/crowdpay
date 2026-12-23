@@ -146,12 +146,53 @@ describe('MilestoneVotePanel component', () => {
       { id: 'm1', title: 'Phase 1 Delivery', status: 'pending_review' },
     ];
 
-    api.getMilestoneVotes.mockRejectedValueOnce(new Error('Failed to load vote count'));
+    api.getMilestoneVotes.mockRejectedValueOnce(new Error('Network error'));
 
     render(<MilestoneVotePanel milestones={milestones} />);
 
     await waitFor(() => {
-      expect(screen.getByText('Failed to load vote count')).toBeInTheDocument();
+      expect(screen.getByText('Vote tally loading')).toBeInTheDocument();
+    });
+  });
+
+  it('prevents an older tally request from overwriting a newly submitted vote', async () => {
+    const milestones = [
+      { id: 'm1', title: 'Phase 1 Delivery', status: 'pending_review' },
+    ];
+
+    let resolveSlowTally;
+    const slowTallyPromise = new Promise((resolve) => {
+      resolveSlowTally = resolve;
+    });
+
+    api.getMilestoneVotes.mockReturnValueOnce(slowTallyPromise);
+
+    api.voteMilestone.mockResolvedValueOnce({
+      approve_count: 3,
+      reject_count: 1,
+      user_vote: { vote: 'approve', note: '' },
+    });
+
+    render(<MilestoneVotePanel milestones={milestones} />);
+
+    expect(screen.getByText('Vote tally loading')).toBeInTheDocument();
+
+    const approveBtn = await screen.findByRole('button', { name: /approve/i });
+    fireEvent.click(approveBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText('Your vote: approve')).toBeInTheDocument();
+    });
+
+    resolveSlowTally({
+      approve_count: 2,
+      reject_count: 1,
+      user_vote: null,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Your vote: approve')).toBeInTheDocument();
+      expect(screen.getByText('3 approve / 1 reject')).toBeInTheDocument();
     });
   });
 

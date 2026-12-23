@@ -1,23 +1,36 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { api } from '../services/api';
 
 export default function BudgetBreakdown({ campaignId, targetAmount, disabled }) {
   const [budgets, setBudgets] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  useEffect(() => {
+  const fetchBudgets = useCallback(() => {
     if (!campaignId) return;
+    setLoading(true);
+    setLoadFailed(false);
+    setError('');
     api
       .getCampaignBudgets(campaignId)
       .then((res) => {
-        setBudgets(res.length ? res : [{ title: '', amount: '', description: '' }]);
+        setBudgets(res);
+        setLoadFailed(false);
       })
-      .catch(console.error)
+      .catch((err) => {
+        console.error(err);
+        setLoadFailed(true);
+        setError(err.message || 'Failed to load budgets');
+      })
       .finally(() => setLoading(false));
   }, [campaignId]);
+
+  useEffect(() => {
+    fetchBudgets();
+  }, [fetchBudgets]);
 
   const totalBudget = budgets.reduce((sum, b) => sum + Number(b.amount || 0), 0);
   const isMatch = Math.abs(totalBudget - Number(targetAmount || 0)) < 0.0001;
@@ -60,6 +73,22 @@ export default function BudgetBreakdown({ campaignId, targetAmount, disabled }) 
   };
 
   if (loading) return <div>Loading budgets...</div>;
+
+  if (loadFailed) {
+  return (
+    <div className="campaign-card" style={{ marginTop: '2rem' }}>
+      <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '0.5rem' }}>
+        Budget Breakdown
+      </h2>
+        <p className="alert alert--error" style={{ marginBottom: '1rem' }}>
+          {error || 'Failed to load budget breakdown.'}
+        </p>
+        <button type="button" className="btn-primary" onClick={fetchBudgets}>
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="campaign-card" style={{ marginTop: '2rem' }}>
@@ -133,7 +162,7 @@ export default function BudgetBreakdown({ campaignId, targetAmount, disabled }) 
           type="button"
           className="btn-primary"
           onClick={handleSave}
-          disabled={disabled || saving || !isMatch}
+          disabled={disabled || saving || loadFailed || !isMatch}
         >
           {saving ? 'Saving...' : 'Save Budget'}
         </button>
