@@ -1822,6 +1822,22 @@ export default function CreateCampaign() {
                         }
                         placeholder={t('createCampaign.milestoneReleasePlaceholder')}
                       />
+                      {(() => {
+                        const remaining = 100 - milestoneTotal;
+                        if (milestoneTotal === 100) {
+                          return (
+                            <small style={{ color: 'var(--color-success-text)' }}>
+                              100% allocated — ready to submit.
+                            </small>
+                          );
+                        }
+                        return (
+                          <small style={{ color: 'var(--color-text-hint)' }}>
+                            {milestoneTotal.toLocaleString()}% allocated,{' '}
+                            {remaining.toLocaleString()}% remaining.
+                          </small>
+                        );
+                      })()}
                     </div>
                   </div>
                 ))}
