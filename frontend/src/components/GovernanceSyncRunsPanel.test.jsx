@@ -127,6 +127,50 @@ describe('GovernanceSyncRunsPanel', () => {
     );
   });
 
+  it('ignores stale responses and reloads the first page once after Sync now', async () => {
+    const user = userEvent.setup();
+    const requests = [];
+    let resolveSync;
+
+    mockGetGovernanceSyncRuns.mockImplementation((params) => {
+      return new Promise((resolve) => requests.push({ params, resolve }));
+    });
+    mockTriggerGovernanceSync.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSync = resolve;
+      })
+    );
+
+    render(<GovernanceSyncRunsPanel />);
+    requests[0].resolve({ data: [{ ...RUNS[0], id: 'initial' }], total: 21 });
+    expect(
+      await screen.findByText('succeeded', { selector: 'span' })
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1].params).toEqual({ limit: 20, offset: 20 });
+
+    await user.selectOptions(screen.getByLabelText('Status'), 'failed');
+    await waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2].params).toEqual({ limit: 20, offset: 0, status: 'failed' });
+
+    await user.click(screen.getByRole('button', { name: 'Sync now' }));
+    resolveSync({ success: true });
+
+    await waitFor(() => expect(requests).toHaveLength(4));
+    expect(requests[3].params).toEqual({ limit: 20, offset: 0, status: 'failed' });
+
+    requests[3].resolve({ data: [{ ...RUNS[1], id: 'latest' }], total: 1 });
+    expect(await screen.findByText('RPC_TIMEOUT')).toBeInTheDocument();
+
+    requests[1].resolve({ data: [{ ...RUNS[0], id: 'stale-page' }], total: 21 });
+    requests[2].resolve({ data: [{ ...RUNS[0], id: 'stale-filter' }], total: 21 });
+    await waitFor(() => expect(screen.queryByText('3/5')).not.toBeInTheDocument());
+    expect(screen.getByText('1/4')).toBeInTheDocument();
+    expect(screen.getByText('RPC_TIMEOUT')).toBeInTheDocument();
+  });
+
   it('triggers manual sync, shows busy state, and handles success and failure results', async () => {
     const user = userEvent.setup();
     mockGetGovernanceSyncRuns.mockResolvedValue({ data: RUNS, total: 3 });

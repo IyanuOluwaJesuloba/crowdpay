@@ -24,6 +24,13 @@ const LANGUAGE_LABELS = {
   fi: 'Suomi',
 };
 
+function normalizeLanguage(value) {
+  return (value || '')
+    .replace(/_/g, '-')
+    .split('-')[0]
+    .toLowerCase();
+}
+
 export default function LanguageToggle({
   campaignId,
   defaultLanguage,
@@ -31,8 +38,9 @@ export default function LanguageToggle({
   defaultDescription,
   onTranslationChange,
 }) {
+  const sourceLang = normalizeLanguage(defaultLanguage || 'en');
   const [translations, setTranslations] = useState([]);
-  const [activeLang, setActiveLang] = useState(defaultLanguage || 'en');
+  const [activeLang, setActiveLang] = useState(sourceLang);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
@@ -41,22 +49,21 @@ export default function LanguageToggle({
     let cancelled = false;
     setLoading(true);
     setLoadError(false);
+    setTranslations([]);
+    setActiveLang(sourceLang);
     api
       .getCampaignTranslations(campaignId)
       .then((res) => {
         const list = Array.isArray(res) ? res : res?.data || [];
         if (cancelled) return;
         setTranslations(list);
-        const available = new Set(list.map((t) => (t.locale || t.language)?.toLowerCase()));
-        const browserLang = (navigator.language || '')
-          .replace(/_/g, '-')
-          .split('-')[0]
-          .toLowerCase();
-        const preferredLang = (defaultLanguage || 'en')
-          .replace(/_/g, '-')
-          .split('-')[0]
-          .toLowerCase();
-        setActiveLang(available.has(browserLang) ? browserLang : preferredLang);
+        const available = new Set(
+          list.map((translation) =>
+            normalizeLanguage(translation.locale || translation.language)
+          )
+        );
+        const browserLang = normalizeLanguage(navigator.language);
+        setActiveLang(available.has(browserLang) ? browserLang : sourceLang);
       })
       .catch(() => {
         if (!cancelled) setLoadError(true);
@@ -67,9 +74,21 @@ export default function LanguageToggle({
     return () => {
       cancelled = true;
     };
-  }, [campaignId, defaultLanguage]);
+  }, [campaignId, sourceLang]);
 
-  const activeTranslation = translations.find((t) => (t.locale || t.language) === activeLang);
+  const choices = [
+    sourceLang,
+    ...translations.map((translation) =>
+      normalizeLanguage(translation.locale || translation.language)
+    ),
+  ].filter((language, index, all) => language && all.indexOf(language) === index);
+  const activeTranslation =
+    activeLang === sourceLang
+      ? null
+      : translations.find(
+          (translation) =>
+            normalizeLanguage(translation.locale || translation.language) === activeLang
+        );
 
   const displayTitle = activeTranslation?.title || defaultTitle;
   const displayDescription = activeTranslation?.description || defaultDescription;
@@ -96,13 +115,13 @@ export default function LanguageToggle({
       ) : (
         <>
           <span className="text-xs text-gray-500 font-medium">🌐</span>
-          {translations.map((t) => {
-            const loc = t.locale || t.language;
+          {choices.map((loc) => {
             return (
               <button
                 type="button"
                 key={loc}
                 onClick={() => setActiveLang(loc)}
+                aria-pressed={activeLang === loc}
                 className={`px-2 py-0.5 rounded text-xs font-medium transition-colors ${
                   activeLang === loc
                     ? 'bg-indigo-100 text-indigo-700 border border-indigo-300'
@@ -113,7 +132,7 @@ export default function LanguageToggle({
               </button>
             );
           })}
-          {activeLang !== 'en' && defaultTitle && (
+          {activeLang !== sourceLang && defaultTitle && (
             <span className="text-xs text-gray-400 ml-1">
               Showing {LANGUAGE_LABELS[activeLang] || activeLang.toUpperCase()} translation
             </span>
