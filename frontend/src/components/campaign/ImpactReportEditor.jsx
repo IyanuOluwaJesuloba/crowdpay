@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import SimpleMDEEditor from 'react-simplemde-editor';
 import DOMPurify from 'dompurify';
 import 'easymde/dist/easymde.min.css';
-import { api } from '../../services/api';
+import { apiClient } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 
 /**
@@ -27,11 +27,12 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
   // Keep the created report's ID in state (#1491): assigning to the
   // existingReport prop binding is lost on rerender, so a later save could
   // POST a duplicate instead of updating the same report.
-  const [reportId, setReportId] = useState(existingReport?.id ?? null);
+  const reportId = useRef(existingReport?.id ?? null);
+  const saveInFlight = useRef(false);
   const { showToast } = useToast();
 
   useEffect(() => {
-    if (existingReport?.id) setReportId(existingReport.id);
+    if (existingReport?.id) reportId.current = existingReport.id;
   }, [existingReport?.id]);
 
   // Auto-save draft every 30 seconds
@@ -43,16 +44,17 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
     }, 30000);
 
     return () => clearInterval(timer);
-  }, [title, content, summary, milestones]);
+  }, [title, content, summary, milestones, campaignId, existingReport?.id]);
 
   async function saveDraft() {
-    if (!title && !content) return;
+    if (!title.trim() || !content.trim() || saveInFlight.current) return false;
 
+    saveInFlight.current = true;
     setIsSaving(true);
     try {
-      if (reportId || existingReport?.id) {
+      if (reportId.current || existingReport?.id) {
         // Update existing draft
-        await api.put(`/campaigns/${campaignId}/impact-report`, {
+        await apiClient.put(`/campaigns/${campaignId}/impact-report`, {
           title,
           content,
           summary,
@@ -60,21 +62,25 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
         });
       } else {
         // Create new draft
-        const response = await api.post(`/campaigns/${campaignId}/impact-report`, {
+        const response = await apiClient.post(`/campaigns/${campaignId}/impact-report`, {
           title,
           content,
           summary,
           milestones,
         });
-        const createdId = response?.id ?? response?.data?.id;
-        if (createdId) setReportId(createdId);
+        const createdId = response?.data?.id;
+        if (!createdId) throw new Error('Draft response missing report ID');
+        reportId.current = createdId;
       }
       setLastSaved(new Date());
       showToast('Draft saved', 'success');
+      return true;
     } catch (error) {
       console.error('Failed to save draft:', error);
       showToast('Failed to save draft', 'error');
+      return false;
     } finally {
+      saveInFlight.current = false;
       setIsSaving(false);
     }
   }
@@ -104,11 +110,11 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
     }
 
     // Save draft first
-    await saveDraft();
+    if (!(await saveDraft())) return;
 
     setIsPublishing(true);
     try {
-      await api.post(`/campaigns/${campaignId}/impact-report/publish`);
+      await apiClient.post(`/campaigns/${campaignId}/impact-report/publish`);
       showToast('Impact report published successfully!', 'success');
       setShowPublishConfirm(false);
       if (onPublished) {
