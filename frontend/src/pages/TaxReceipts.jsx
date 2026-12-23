@@ -67,27 +67,31 @@ export default function TaxReceipts() {
   const [loadError, setLoadError] = useState(null);
   const [downloadError, setDownloadError] = useState(null);
   const mountedRef = useRef(true);
+  const loadGeneration = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      loadGeneration.current += 1;
     };
   }, []);
 
   const loadReceipts = useCallback(() => {
+    const generation = ++loadGeneration.current;
+    const isCurrent = () => mountedRef.current && loadGeneration.current === generation;
     setLoading(true);
     setLoadError(null);
     api
       .getTaxReceipts()
       .then((data) => {
-        if (mountedRef.current) setReceipts(data.receipts || []);
+        if (isCurrent()) setReceipts(data.receipts || []);
       })
       .catch((err) => {
-        if (mountedRef.current) setLoadError(toError(err, 'taxReceipts.loadError'));
+        if (isCurrent()) setLoadError(toError(err, 'taxReceipts.loadError'));
       })
       .finally(() => {
-        if (mountedRef.current) setLoading(false);
+        if (isCurrent()) setLoading(false);
       });
   }, []);
 
@@ -155,7 +159,16 @@ export default function TaxReceipts() {
       {loading ? (
         <p style={{ color: 'var(--color-text-hint)' }}>{t('taxReceipts.loading')}</p>
       ) : loadError ? (
-        <div className="alert alert--error" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <div
+          className="alert alert--error"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+          }}
+        >
           <span>{loadError.message || t(loadError.key)}</span>
           <button type="button" className="btn-primary" onClick={loadReceipts}>
             {t('common.retry', { defaultValue: 'Retry' })}
