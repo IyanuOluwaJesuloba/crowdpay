@@ -38,8 +38,9 @@ export default function LanguageToggle({
   defaultDescription,
   onTranslationChange,
 }) {
+  const sourceLang = normalizeLanguage(defaultLanguage || 'en');
   const [translations, setTranslations] = useState([]);
-  const [activeLang, setActiveLang] = useState(defaultLanguage || 'en');
+  const [activeLang, setActiveLang] = useState(sourceLang);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
 
@@ -48,6 +49,8 @@ export default function LanguageToggle({
     let cancelled = false;
     setLoading(true);
     setLoadError(false);
+    setTranslations([]);
+    setActiveLang(sourceLang);
     api
       .getCampaignTranslations(campaignId)
       .then((res) => {
@@ -60,8 +63,7 @@ export default function LanguageToggle({
           )
         );
         const browserLang = normalizeLanguage(navigator.language);
-        const preferredLang = normalizeLanguage(defaultLanguage || 'en');
-        setActiveLang(available.has(browserLang) ? browserLang : preferredLang);
+        setActiveLang(available.has(browserLang) ? browserLang : sourceLang);
       })
       .catch(() => {
         if (!cancelled) setLoadError(true);
@@ -72,9 +74,8 @@ export default function LanguageToggle({
     return () => {
       cancelled = true;
     };
-  }, [campaignId, defaultLanguage]);
+  }, [campaignId, sourceLang]);
 
-  const sourceLang = normalizeLanguage(defaultLanguage || 'en');
   const choices = [
     sourceLang,
     ...translations.map((translation) =>
@@ -120,6 +121,7 @@ export default function LanguageToggle({
                 type="button"
                 key={loc}
                 onClick={() => setActiveLang(loc)}
+                aria-pressed={activeLang === loc}
                 className={`px-2 py-0.5 rounded text-xs font-medium transition-colors ${
                   activeLang === loc
                     ? 'bg-indigo-100 text-indigo-700 border border-indigo-300'
@@ -130,7 +132,7 @@ export default function LanguageToggle({
               </button>
             );
           })}
-          {activeLang !== 'en' && defaultTitle && (
+          {activeLang !== sourceLang && defaultTitle && (
             <span className="text-xs text-gray-400 ml-1">
               Showing {LANGUAGE_LABELS[activeLang] || activeLang.toUpperCase()} translation
             </span>
