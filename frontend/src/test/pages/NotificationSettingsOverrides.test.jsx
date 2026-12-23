@@ -201,4 +201,18 @@ describe('NotificationSettings — ordered preference saves', () => {
     expect(checkboxes[0]).toBeChecked();
     expect(checkboxes[1]).not.toBeChecked();
   });
+
+  it('restores the confirmed preference if the latest save fails', async () => {
+    api.updateNotificationPreference.mockRejectedValueOnce(new Error('Save failed'));
+    renderWithProviders(<NotificationSettings />);
+    const user = userEvent.setup();
+    const [campaignUpdates] = await screen.findAllByRole('checkbox');
+    expect(campaignUpdates).toBeChecked();
+
+    await user.click(campaignUpdates);
+
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Save failed', 'error'));
+    expect(api.updateNotificationPreference).toHaveBeenCalledTimes(1);
+    expect(campaignUpdates).toBeChecked();
+  });
 });
