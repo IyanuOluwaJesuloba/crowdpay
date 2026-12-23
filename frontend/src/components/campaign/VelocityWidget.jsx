@@ -18,35 +18,64 @@ export default function VelocityWidget({ campaignId }) {
   const [thresholdInput, setThresholdInput] = useState('');
   const [savingThreshold, setSavingThreshold] = useState(false);
   const thresholdDirtyRef = useRef(false);
+  const thresholdRevisionRef = useRef(0);
+  const generationRef = useRef(0);
+  const fetchSequenceRef = useRef(0);
+  const savePendingRef = useRef(false);
 
   const fetchVelocity = useCallback(async () => {
+    const generation = generationRef.current;
+    const sequence = ++fetchSequenceRef.current;
+    const isCurrent = () =>
+      generation === generationRef.current && sequence === fetchSequenceRef.current;
     try {
       const res = await api.getCampaignVelocity(campaignId);
+      if (!isCurrent() || savePendingRef.current) return;
       setData(res);
       if (!thresholdDirtyRef.current && res?.alerts?.threshold !== undefined) {
         setThresholdInput(res.alerts.threshold);
       }
     } catch (err) {
-      setError(err.message || 'Failed to load contribution velocity');
+      if (isCurrent()) setError(err.message || 'Failed to load contribution velocity');
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
   }, [campaignId]);
 
   useEffect(() => {
+    generationRef.current += 1;
+    thresholdDirtyRef.current = false;
+    savePendingRef.current = false;
+    setSavingThreshold(false);
+    setThresholdInput('');
+    setData(null);
+    setError('');
+    setLoading(true);
     if (!campaignId) return;
     fetchVelocity();
     const interval = setInterval(fetchVelocity, 5 * 60 * 1000);
-    return () => clearInterval(interval);
+    return () => {
+      generationRef.current += 1;
+      clearInterval(interval);
+    };
   }, [campaignId, fetchVelocity]);
 
   const handleSaveThreshold = async (e) => {
     e.preventDefault();
+    if (savePendingRef.current) return;
+    savePendingRef.current = true;
+    fetchSequenceRef.current += 1;
+    const generation = generationRef.current;
+    const revision = thresholdRevisionRef.current;
     setSavingThreshold(true);
     try {
       const res = await api.updateVelocityThreshold(campaignId, Number(thresholdInput));
-      thresholdDirtyRef.current = false;
-      setThresholdInput(res.threshold);
+      if (generation !== generationRef.current) return;
+      fetchSequenceRef.current += 1;
+      if (thresholdRevisionRef.current === revision) {
+        thresholdDirtyRef.current = false;
+        setThresholdInput(res.threshold);
+      }
       setData((prev) => ({
         ...prev,
         alerts: {
@@ -56,9 +85,14 @@ export default function VelocityWidget({ campaignId }) {
         },
       }));
     } catch (err) {
-      setError(err.message || 'Failed to update alert threshold');
+      if (generation === generationRef.current) {
+        setError(err.message || 'Failed to update alert threshold');
+      }
     } finally {
-      setSavingThreshold(false);
+      if (generation === generationRef.current) {
+        savePendingRef.current = false;
+        setSavingThreshold(false);
+      }
     }
   };
 
@@ -230,6 +264,7 @@ export default function VelocityWidget({ campaignId }) {
           value={thresholdInput}
           onChange={(e) => {
             thresholdDirtyRef.current = true;
+            thresholdRevisionRef.current += 1;
             setThresholdInput(e.target.value);
           }}
           style={{ width: '100px', padding: '0.3rem 0.5rem', fontSize: '0.85rem' }}
