@@ -101,7 +101,7 @@ test('sendWeeklyContributorDigests sends grouped digests and records delivery st
     runAt: new Date('2026-06-29T18:00:00.000Z'),
   });
 
-  assert.deepEqual(result, { sent: 1, skipped: 0 });
+  assert.deepEqual(result, { sent: 1, skipped: 0, failed: 0 });
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, 'backer@example.com');
   assert.equal(sent[0].campaigns.length, 1);
@@ -145,4 +145,77 @@ test('buildCampaignDigest excludes campaigns without activity in the window', as
   assert.equal(digest.length, 1);
   assert.equal(digest[0].title, 'Keep');
   assert.equal(digest[0].upcomingDeadlines[0], 'Deadline on 2026-07-01');
+});
+
+test('continues after one recipient fails and retries only that recipient (#1503)', async () => {
+  const claims = new Set();
+  const delivered = [];
+  let failFirstRecipient = true;
+
+  const recipients = [
+    { id: 'user-1', email: 'first@example.com', name: 'First', window_start: '2026-06-22T18:00:00.000Z' },
+    { id: 'user-2', email: 'second@example.com', name: 'Second', window_start: '2026-06-22T18:00:00.000Z' },
+  ];
+
+  const { sendWeeklyContributorDigests } = proxyquire('./weeklyDigestService', {
+    '../config/database': {
+      query: async (text, params) => {
+        if (text.includes('FROM users u') && text.includes('category_follows')) {
+          return { rows: recipients };
+        }
+        if (text.includes('FROM category_follows WHERE user_id')) return { rows: [] };
+        if (text.includes('FROM contributions ctr') && text.includes('campaign_update_unsubscribes')) {
+          return {
+            rows: [{
+              id: `camp-${params[0]}`,
+              title: 'Solar Garden',
+              status: 'active',
+              deadline: '2026-07-02T00:00:00.000Z',
+              target_amount: '100',
+              raised_amount: '75',
+              asset_type: 'USDC',
+            }],
+          };
+        }
+        if (text.includes('FROM campaign_updates')) {
+          return { rows: [{ campaign_id: `camp-${params[0][0].replace('camp-', '')}`, title: 'Update', created_at: '2026-06-25T12:00:00.000Z' }] };
+        }
+        if (text.includes('FROM milestones') || text.includes('FROM campaign_status_events')) {
+          return { rows: [] };
+        }
+        if (text.includes('INSERT INTO email_digest_deliveries')) {
+          const key = `${params[0]}|${params[3]}`;
+          if (claims.has(key)) return { rows: [] };
+          claims.add(key);
+          return { rows: [{ id: key }] };
+        }
+        if (text.includes('DELETE FROM email_digest_deliveries')) {
+          claims.delete(`${params[0]}|${params[2]}`);
+          return { rows: [] };
+        }
+        throw new Error(`Unexpected query: ${text}`);
+      },
+    },
+    '../config/logger': { info: () => {}, error: () => {} },
+    './categoryFollowService': { listNewCampaignsInCategories: async () => [] },
+    './emailService': {
+      sendWeeklyDigestEmail: async payload => {
+        if (payload.to === 'first@example.com' && failFirstRecipient) {
+          failFirstRecipient = false;
+          throw new Error('SMTP unavailable');
+        }
+        delivered.push(payload.to);
+      },
+    },
+  });
+
+  const runAt = new Date('2026-06-29T18:00:00.000Z');
+  const firstRun = await sendWeeklyContributorDigests({ runAt });
+  assert.deepEqual(firstRun, { sent: 1, skipped: 0, failed: 1 });
+  assert.deepEqual(delivered, ['second@example.com']);
+
+  const retryRun = await sendWeeklyContributorDigests({ runAt });
+  assert.deepEqual(retryRun, { sent: 1, skipped: 1, failed: 0 });
+  // Failed recipient delivered on retry; accepted recipient not duplicated.
+  assert.deepEqual(delivered, ['second@example.com', 'first@example.com']);
 });

@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import CreatorOnboardingChecklist from './CreatorOnboardingChecklist';
 import { saveDraft } from '../lib/campaignDraft';
 
@@ -73,7 +74,7 @@ describe('CreatorOnboardingChecklist', () => {
 
       const bar = screen.getByRole('progressbar', { name: 'Creator setup checklist progress' });
       expect(bar).toHaveAttribute('aria-valuenow', '14');
-      expect(bar).toHaveAttribute('aria-valuetext', '1 of 7 steps complete');
+      expect(bar).toHaveAttribute('aria-valuetext', '1 of 7 step complete');
 
       const done = screen.getByText('Complete profile').closest('li');
       expect(within(done).getByText('Completed')).toBeInTheDocument();
@@ -221,6 +222,50 @@ describe('CreatorOnboardingChecklist', () => {
       window.localStorage.removeItem(DISMISS_KEY);
       renderChecklist();
       expect(screen.getByTestId('creator-onboarding-checklist')).toBeInTheDocument();
+    });
+  });
+  describe('localised copy (#1498)', () => {
+    afterEach(async () => {
+      await useTranslation().i18n.changeLanguage('en');
+    });
+
+    it('renders the same checklist in French with unchanged completion behaviour', async () => {
+      await useTranslation().i18n.changeLanguage('fr');
+      renderChecklist({ user: { ...creator, name: 'Ada' } });
+
+      expect(screen.getByText('Liste de configuration du créateur')).toBeInTheDocument();
+      expect(screen.getByText('1/7 · 14%')).toBeInTheDocument();
+      const bar = screen.getByRole('progressbar', {
+        name: 'Progression de la liste de configuration du créateur',
+      });
+      expect(bar).toHaveAttribute('aria-valuenow', '14');
+      expect(bar).toHaveAttribute('aria-valuetext', '1 étape sur 7 terminée');
+
+      const done = screen.getByText('Compléter le profil').closest('li');
+      expect(within(done).getByText('Terminée')).toBeInTheDocument();
+      expect(within(done).queryByRole('link')).not.toBeInTheDocument();
+      expect(
+        screen.getByRole('link', { name: 'Connecter le portefeuille Stellar' })
+      ).toHaveAttribute('href', '/profile');
+      expect(screen.getByRole('button', { name: 'Masquer' })).toBeInTheDocument();
+    });
+
+    it('uses plural progress copy in English and French', async () => {
+      const user = { ...creator, name: 'Ada', wallet_public_key: 'GABC' };
+      const first = renderChecklist({ user });
+      expect(screen.getByRole('progressbar')).toHaveAttribute(
+        'aria-valuetext',
+        '2 of 7 steps complete'
+      );
+      first.unmount();
+
+      await useTranslation().i18n.changeLanguage('fr');
+      renderChecklist({ user });
+      expect(screen.getByRole('progressbar')).toHaveAttribute(
+        'aria-valuetext',
+        '2 étapes sur 7 terminées'
+      );
+      expect(screen.getByText('2/7 · 29%')).toBeInTheDocument();
     });
   });
 });

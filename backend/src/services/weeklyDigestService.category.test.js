@@ -89,7 +89,7 @@ test('category followers without contributions receive new-campaign digests', as
   const result = await sendWeeklyContributorDigests({
     runAt: new Date('2026-09-30T18:00:00.000Z'),
   });
-  assert.deepEqual(result, { sent: 1, skipped: 0 });
+  assert.deepEqual(result, { sent: 1, skipped: 0, failed: 0 });
   assert.equal(sent.length, 1);
   assert.equal(sent[0].to, 'follower@example.com');
   assert.equal(sent[0].campaigns.length, 1);
@@ -151,6 +151,6 @@ test('users opted out via category_digest are excluded from recipients', async (
   const result = await sendWeeklyContributorDigests({
     runAt: new Date('2026-09-30T18:00:00.000Z'),
   });
-  assert.deepEqual(result, { sent: 0, skipped: 0 });
+  assert.deepEqual(result, { sent: 0, skipped: 0, failed: 0 });
   assert.equal(sawPreferenceGate, true);
 });

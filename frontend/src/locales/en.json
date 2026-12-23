@@ -914,6 +914,29 @@
     "exportFailed": "Export failed. Please try again.",
     "reportDownloadFailed": "Report download failed. Please try again."
   },
+  "creatorChecklist": {
+    "ariaLabel": "Campaign creator onboarding checklist",
+    "title": "Creator setup checklist",
+    "subtitle": "Finish these steps to launch your first campaign and start receiving contributions.",
+    "dismiss": "Dismiss",
+    "progressLabel": "Creator setup checklist progress",
+    "progressText_one": "{{count}} of {{total}} step complete",
+    "progressText_other": "{{count}} of {{total}} steps complete",
+    "completed": "Completed",
+    "incomplete": "Incomplete",
+    "hintPrefix": "You can reopen this checklist anytime from ",
+    "hintLink": "account settings",
+    "hintSuffix": ".",
+    "items": {
+      "profile": "Complete profile",
+      "wallet": "Connect Stellar wallet",
+      "kyc": "Complete KYC verification",
+      "create": "Create first campaign",
+      "goal": "Set funding goal and deadline",
+      "media": "Add campaign description and media",
+      "launch": "Preview and launch"
+    }
+  },
   "impactReport": {
     "publishedOn": "Published on {{date}}",
     "achievedOn": "Achieved on {{date}}"
