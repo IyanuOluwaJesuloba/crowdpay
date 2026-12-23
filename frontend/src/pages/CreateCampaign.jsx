@@ -104,6 +104,7 @@ export default function CreateCampaign() {
   });
   const [coverImageFile, setCoverImageFile] = useState(null);
   const [coverImagePreview, setCoverImagePreview] = useState('');
+  const [coverImageError, setCoverImageError] = useState('');
   const [isDragOverCover, setIsDragOverCover] = useState(false);
   const coverReadGeneration = useRef(0);
   const [loading, setLoading] = useState(false);
@@ -334,23 +335,27 @@ export default function CreateCampaign() {
   }, []);
 
   function setCoverImage(file) {
+    const requestId = ++coverReadGeneration.current;
     if (!file) {
-      coverReadGeneration.current += 1;
       setCoverImageFile(null);
       setCoverImagePreview('');
+      setCoverImageError('');
       return;
     }
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError('Cover image must be JPG, PNG, or WEBP.');
+      setCoverImageFile(null);
+      setCoverImagePreview('');
+      setCoverImageError('Cover image must be JPG, PNG, or WEBP.');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      setError('Cover image must be smaller than 5MB.');
+      setCoverImageFile(null);
+      setCoverImagePreview('');
+      setCoverImageError('Cover image must be smaller than 5MB.');
       return;
     }
-    const requestId = ++coverReadGeneration.current;
     setCoverImageFile(file);
-    setError('');
+    setCoverImageError('');
     const reader = new FileReader();
     reader.onload = () => {
       if (coverReadGeneration.current !== requestId) return;
@@ -1440,8 +1445,11 @@ export default function CreateCampaign() {
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={handleCoverImageChange}
+                  aria-invalid={Boolean(coverImageError)}
+                  aria-describedby={`cc-cover-help${coverImageError ? ' cc-cover-error' : ''}`}
                 />
                 <p
+                  id="cc-cover-help"
                   style={{
                     marginTop: '0.45rem',
                     marginBottom: 0,
@@ -1451,6 +1459,15 @@ export default function CreateCampaign() {
                 >
                   {t('createCampaign.coverImageHelp')}
                 </p>
+                {coverImageError && (
+                  <p
+                    id="cc-cover-error"
+                    role="alert"
+                    style={{ marginTop: '0.45rem', marginBottom: 0, color: 'var(--color-danger)' }}
+                  >
+                    {coverImageError}
+                  </p>
+                )}
               </div>
               {coverImagePreview && (
                 <img

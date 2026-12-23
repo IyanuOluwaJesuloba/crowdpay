@@ -201,4 +201,34 @@ describe('CreateCampaign page', () => {
       });
     }).not.toThrow();
   });
+
+  it('shows a cover validation error and ignores the superseded preview read', async () => {
+    const pending = deferredFileReaders();
+    const input = await openCoverStep();
+    expect(input).toHaveAttribute('aria-describedby', 'cc-cover-help');
+    fireEvent.change(input, {
+      target: { files: [new File(['first'], 'first.png', { type: 'image/png' })] },
+    });
+    fireEvent.change(input, {
+      target: { files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] },
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('Cover image must be JPG, PNG, or WEBP.');
+    expect(input).toHaveAttribute('aria-describedby', 'cc-cover-help cc-cover-error');
+    act(() => pending[0].complete('data:stale'));
+    expect(screen.queryByAltText('Cover preview')).not.toBeInTheDocument();
+
+    fireEvent.change(input, {
+      target: { files: [new File(['next'], 'next.png', { type: 'image/png' })] },
+    });
+    expect(screen.queryByText('Cover image must be JPG, PNG, or WEBP.')).not.toBeInTheDocument();
+  });
+
+  it('shows an inline error for an oversized cover image', async () => {
+    const input = await openCoverStep();
+    const image = new File(['image'], 'large.png', { type: 'image/png' });
+    Object.defineProperty(image, 'size', { value: 5 * 1024 * 1024 + 1 });
+    fireEvent.change(input, { target: { files: [image] } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Cover image must be smaller than 5MB.');
+    expect(input).toHaveAttribute('aria-describedby', 'cc-cover-help cc-cover-error');
+  });
 });
