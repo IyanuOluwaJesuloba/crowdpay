@@ -104,6 +104,7 @@ export default function CreateCampaign() {
   });
   const [coverImageFile, setCoverImageFile] = useState(null);
   const [coverImagePreview, setCoverImagePreview] = useState('');
+  const [coverImageError, setCoverImageError] = useState('');
   const [isDragOverCover, setIsDragOverCover] = useState(false);
   const coverReadGeneration = useRef(0);
   const [loading, setLoading] = useState(false);
@@ -334,23 +335,27 @@ export default function CreateCampaign() {
   }, []);
 
   function setCoverImage(file) {
+    const requestId = ++coverReadGeneration.current;
     if (!file) {
-      coverReadGeneration.current += 1;
       setCoverImageFile(null);
       setCoverImagePreview('');
+      setCoverImageError('');
       return;
     }
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError('Cover image must be JPG, PNG, or WEBP.');
+      setCoverImageFile(null);
+      setCoverImagePreview('');
+      setCoverImageError('Cover image must be JPG, PNG, or WEBP.');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      setError('Cover image must be smaller than 5MB.');
+      setCoverImageFile(null);
+      setCoverImagePreview('');
+      setCoverImageError('Cover image must be smaller than 5MB.');
       return;
     }
-    const requestId = ++coverReadGeneration.current;
     setCoverImageFile(file);
-    setError('');
+    setCoverImageError('');
     const reader = new FileReader();
     reader.onload = () => {
       if (coverReadGeneration.current !== requestId) return;
@@ -435,6 +440,7 @@ export default function CreateCampaign() {
       const tier = form.reward_tiers[index];
       if (!tier.title.trim()) {
         setError(`Reward tier ${index + 1} needs a title.`);
+        focusField(`cc-tier-${index}-title`);
         return false;
       }
       const tierMinCheck = validateMonetaryInput(tier.min_amount, {
@@ -449,14 +455,17 @@ export default function CreateCampaign() {
             ? `Reward tier ${index + 1} needs a minimum amount greater than zero.`
             : tierMinCheck.error
         );
+        focusField(`cc-tier-${index}-min`);
         return false;
       }
       if (tier.limit && (Number(tier.limit) <= 0 || !Number.isInteger(Number(tier.limit)))) {
         setError(`Reward tier ${index + 1} limit must be a positive whole number.`);
+        focusField(`cc-tier-${index}-limit`);
         return false;
       }
       if (tier.estimated_delivery && tier.estimated_delivery < today) {
         setError(`Reward tier ${index + 1} estimated delivery must be today or in the future.`);
+        focusField(`cc-tier-${index}-delivery`);
         return false;
       }
     }
@@ -465,9 +474,15 @@ export default function CreateCampaign() {
     return true;
   }
 
+  function focusField(id) {
+    const el = document.getElementById(id);
+    if (el) el.focus();
+  }
+
   function validateStep1() {
     if (!form.title.trim()) {
       setError('Please enter a campaign title.');
+      focusField('cc-title');
       return false;
     }
     const targetCheck = validateMonetaryInput(form.target_amount, {
@@ -481,6 +496,7 @@ export default function CreateCampaign() {
           ? 'Enter a fundraising goal greater than zero.'
           : targetCheck.error
       );
+      focusField('cc-target');
       return false;
     }
     setError('');
@@ -493,6 +509,7 @@ export default function CreateCampaign() {
       const now = new Date();
       if (deadlineDate.getTime() <= now.getTime()) {
         setError('Deadline must be today or in the future (UTC).');
+        focusField('cc-deadline');
         return false;
       }
     }
@@ -508,6 +525,7 @@ export default function CreateCampaign() {
             ? 'Minimum contribution must be greater than zero.'
             : minCheck.error
         );
+        focusField('cc-min');
         return false;
       }
     }
@@ -523,6 +541,7 @@ export default function CreateCampaign() {
             ? 'Maximum contribution must be greater than zero.'
             : maxCheck.error
         );
+        focusField('cc-max');
         return false;
       }
       if (
@@ -530,10 +549,12 @@ export default function CreateCampaign() {
         compareDecimals(form.max_contribution, form.min_contribution) <= 0
       ) {
         setError('Maximum contribution must be greater than minimum contribution.');
+        focusField('cc-max');
         return false;
       }
       if (form.target_amount && compareDecimals(form.max_contribution, form.target_amount) > 0) {
         setError('Maximum contribution cannot exceed the target amount.');
+        focusField('cc-max');
         return false;
       }
     }
@@ -549,10 +570,12 @@ export default function CreateCampaign() {
             ? 'Per-contributor cap must be greater than zero.'
             : capCheck.error
         );
+        focusField('cc-maxuser');
         return false;
       }
       if (form.min_contribution && compareDecimals(form.max_per_user, form.min_contribution) <= 0) {
         setError('Per-contributor cap must be greater than minimum contribution.');
+        focusField('cc-maxuser');
         return false;
       }
     }
@@ -575,14 +598,17 @@ export default function CreateCampaign() {
       const milestone = form.milestones[index];
       if (!milestone.title.trim()) {
         setError(`Milestone ${index + 1} needs a title.`);
+        focusField(`cc-milestone-${index}-title`);
         return false;
       }
       if (!milestone.description.trim()) {
         setError(`Milestone ${index + 1} needs a description.`);
+        focusField(`cc-milestone-${index}-description`);
         return false;
       }
       if (!milestone.release_percentage || Number(milestone.release_percentage) <= 0) {
         setError(`Milestone ${index + 1} needs a release percentage greater than zero.`);
+        focusField(`cc-milestone-${index}-pct`);
         return false;
       }
     }
@@ -590,6 +616,7 @@ export default function CreateCampaign() {
     const total = milestonePercentTotal(form.milestones);
     if (Math.abs(total - 100) > 0.0001) {
       setError('Milestone percentages must sum to exactly 100%.');
+      focusField(`cc-milestone-0-pct`);
       return false;
     }
 
@@ -1435,8 +1462,11 @@ export default function CreateCampaign() {
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   onChange={handleCoverImageChange}
+                  aria-invalid={Boolean(coverImageError)}
+                  aria-describedby={`cc-cover-help${coverImageError ? ' cc-cover-error' : ''}`}
                 />
                 <p
+                  id="cc-cover-help"
                   style={{
                     marginTop: '0.45rem',
                     marginBottom: 0,
@@ -1446,6 +1476,15 @@ export default function CreateCampaign() {
                 >
                   {t('createCampaign.coverImageHelp')}
                 </p>
+                {coverImageError && (
+                  <p
+                    id="cc-cover-error"
+                    role="alert"
+                    style={{ marginTop: '0.45rem', marginBottom: 0, color: 'var(--color-danger)' }}
+                  >
+                    {coverImageError}
+                  </p>
+                )}
               </div>
               {coverImagePreview && (
                 <img
@@ -1808,18 +1847,20 @@ export default function CreateCampaign() {
                       </button>
                     </div>
                     <div className="form-stack">
-                      <label className="label-strong">{t('createCampaign.milestoneTitle')}</label>
+                      <label className="label-strong" htmlFor={`cc-milestone-${index}-title`}>{t('createCampaign.milestoneTitle')}</label>
                       <input
+                        id={`cc-milestone-${index}-title`}
                         value={milestone.title}
                         onChange={(e) => setMilestoneField(index, 'title', e.target.value)}
                         placeholder={t('createCampaign.milestoneTitlePlaceholder')}
                       />
                     </div>
                     <div className="form-stack" style={{ marginTop: '0.75rem' }}>
-                      <label className="label-strong">
+                      <label className="label-strong" htmlFor={`cc-milestone-${index}-description`}>
                         {t('createCampaign.milestoneDescription')}
                       </label>
                       <textarea
+                        id={`cc-milestone-${index}-description`}
                         value={milestone.description}
                         onChange={(e) => setMilestoneField(index, 'description', e.target.value)}
                         rows={3}
@@ -1827,15 +1868,13 @@ export default function CreateCampaign() {
                       />
                     </div>
                     <div className="form-stack" style={{ marginTop: '0.75rem' }}>
-                      <label className="label-strong" htmlFor={`milestone-release-${index}`}>
-                        {t('createCampaign.milestoneRelease')}
-                      </label>
+                      <label className="label-strong" htmlFor={`cc-milestone-${index}-pct`}>{t('createCampaign.milestoneRelease')}</label>
                       <input
+                        id={`cc-milestone-${index}-pct`}
                         type="number"
                         inputMode="decimal"
                         min="0.01"
                         step="0.01"
-                        id={`milestone-release-${index}`}
                         aria-describedby={`milestone-allocation-${index}`}
                         value={milestone.release_percentage}
                         onChange={(e) =>
@@ -1917,8 +1956,9 @@ export default function CreateCampaign() {
                       </button>
                     </div>
                     <div className="form-stack">
-                      <label className="label-strong">{t('createCampaign.tierTitle')}</label>
+                      <label className="label-strong" htmlFor={`cc-tier-${index}-title`}>{t('createCampaign.tierTitle')}</label>
                       <input
+                        id={`cc-tier-${index}-title`}
                         value={tier.title}
                         onChange={(e) => setTierField(index, 'title', e.target.value)}
                         placeholder={t('createCampaign.tierTitlePlaceholder')}
@@ -1947,10 +1987,11 @@ export default function CreateCampaign() {
                       }}
                     >
                       <div className="form-stack">
-                        <label className="label-strong">
+                        <label className="label-strong" htmlFor={`cc-tier-${index}-min`}>
                           {t('createCampaign.tierMinAmount', { asset: form.asset_type })}
                         </label>
                         <input
+                          id={`cc-tier-${index}-min`}
                           type="number"
                           inputMode="decimal"
                           min="0.0000001"
@@ -1961,13 +2002,14 @@ export default function CreateCampaign() {
                         />
                       </div>
                       <div className="form-stack">
-                        <label className="label-strong">
+                        <label className="label-strong" htmlFor={`cc-tier-${index}-limit`}>
                           {t('createCampaign.tierLimit')}{' '}
                           <span style={{ fontWeight: 500, color: 'var(--color-text-muted)' }}>
                             {t('createCampaign.tierLimitOptional')}
                           </span>
                         </label>
                         <input
+                          id={`cc-tier-${index}-limit`}
                           type="number"
                           inputMode="numeric"
                           min="1"
@@ -1979,13 +2021,14 @@ export default function CreateCampaign() {
                       </div>
                     </div>
                     <div className="form-stack" style={{ marginTop: '0.75rem' }}>
-                      <label className="label-strong">
+                      <label className="label-strong" htmlFor={`cc-tier-${index}-delivery`}>
                         {t('createCampaign.tierEstimatedDelivery')}{' '}
                         <span style={{ fontWeight: 500, color: 'var(--color-text-muted)' }}>
                           {t('createCampaign.tierEstimatedDeliveryOptional')}
                         </span>
                       </label>
                       <input
+                        id={`cc-tier-${index}-delivery`}
                         type="date"
                         min={today}
                         value={tier.estimated_delivery}

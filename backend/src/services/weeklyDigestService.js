@@ -285,6 +285,7 @@ async function sendWeeklyContributorDigests({ runAt = new Date() } = {}) {
 
   let sent = 0;
   let skipped = 0;
+  let failed = 0;
 
   for (const recipient of recipients) {
     const windowStart = new Date(recipient.window_start);
@@ -369,8 +370,15 @@ async function sendWeeklyContributorDigests({ runAt = new Date() } = {}) {
         campaigns: digestCampaigns,
       });
     } catch (err) {
+      // Release the claim so this recipient stays retryable on a later run,
+      // but keep processing the rest of the batch (#1503).
       await releaseDigestDelivery({ userId: recipient.id, windowEnd });
-      throw err;
+      failed += 1;
+      logger.error('Weekly contributor digest send failed', {
+        user_id: recipient.id,
+        error: err.message,
+      });
+      continue;
     }
 
     sent += 1;
@@ -379,10 +387,11 @@ async function sendWeeklyContributorDigests({ runAt = new Date() } = {}) {
   logger.info('Weekly contributor digest run completed', {
     sent,
     skipped,
+    failed,
     run_at: runAt.toISOString(),
   });
 
-  return { sent, skipped };
+  return { sent, skipped, failed };
 }
 
 module.exports = {

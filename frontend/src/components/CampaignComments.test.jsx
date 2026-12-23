@@ -227,4 +227,49 @@ describe('CampaignComments Component', () => {
       expect(mockToast).toHaveBeenCalledWith('Comment reported for moderation review', 'success');
     });
   });
+
+  it('shows a load error with retry instead of an empty discussion', async () => {
+    api.getCampaignComments.mockRejectedValueOnce(new Error('Network down'));
+
+    renderComponent({ user: { id: 'user-102' } });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Network down');
+    expect(
+      screen.queryByText('No questions or comments yet. Be the first to ask the creator!')
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('shows the empty prompt only after a successful empty load', async () => {
+    api.getCampaignComments.mockResolvedValueOnce([]);
+
+    renderComponent();
+
+    expect(
+      await screen.findByText('No questions or comments yet. Be the first to ask the creator!')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('recovers via retry without clearing a typed draft', async () => {
+    api.getCampaignComments.mockRejectedValueOnce(new Error('Network down'));
+
+    renderComponent({ user: { id: 'user-102' } });
+
+    await screen.findByRole('alert');
+
+    const textarea = screen.getByPlaceholderText(/Ask a question or share a comment/);
+    fireEvent.change(textarea, { target: { value: 'Draft question' } });
+
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    retry.focus();
+    expect(retry).toHaveFocus();
+    fireEvent.click(retry);
+
+    expect(await screen.findByText('Backer Bob')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(api.getCampaignComments).toHaveBeenCalledTimes(2);
+    expect(textarea).toHaveValue('Draft question');
+  });
 });

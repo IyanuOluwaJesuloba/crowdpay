@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../services/api';
@@ -64,36 +64,50 @@ export default function TaxReceipts() {
   const inFlightRef = useRef(new Set());
   // Errors keep either the API's own message or a translation key, so the
   // fallback text follows the active language when it changes.
-  const [error, setError] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [downloadError, setDownloadError] = useState(null);
+  const mountedRef = useRef(true);
+  const loadGeneration = useRef(0);
 
   useEffect(() => {
-    let active = true;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadGeneration.current += 1;
+    };
+  }, []);
+
+  const loadReceipts = useCallback(() => {
+    const generation = ++loadGeneration.current;
+    const isCurrent = () => mountedRef.current && loadGeneration.current === generation;
+    setLoading(true);
+    setLoadError(null);
     api
       .getTaxReceipts()
       .then((data) => {
-        if (active) setReceipts(data.receipts || []);
+        if (isCurrent()) setReceipts(data.receipts || []);
       })
       .catch((err) => {
-        if (active) setError(toError(err, 'taxReceipts.loadError'));
+        if (isCurrent()) setLoadError(toError(err, 'taxReceipts.loadError'));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (isCurrent()) setLoading(false);
       });
-
-    return () => {
-      active = false;
-    };
   }, []);
+
+  useEffect(() => {
+    loadReceipts();
+  }, [loadReceipts]);
 
   async function runDownload(key, task, fallbackKey) {
     if (inFlightRef.current.has(key)) return;
     inFlightRef.current.add(key);
     setBusyKeys(new Set(inFlightRef.current));
-    setError(null);
+    setDownloadError(null);
     try {
       downloadBlob(await task());
     } catch (err) {
-      setError(toError(err, fallbackKey));
+      setDownloadError(toError(err, fallbackKey));
     } finally {
       inFlightRef.current.delete(key);
       setBusyKeys(new Set(inFlightRef.current));
@@ -138,10 +152,28 @@ export default function TaxReceipts() {
         )}
       </div>
 
-      {error && <p className="alert alert--error">{error.message || t(error.key)}</p>}
+      {downloadError && (
+        <p className="alert alert--error">{downloadError.message || t(downloadError.key)}</p>
+      )}
 
       {loading ? (
         <p style={{ color: 'var(--color-text-hint)' }}>{t('taxReceipts.loading')}</p>
+      ) : loadError ? (
+        <div
+          className="alert alert--error"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>{loadError.message || t(loadError.key)}</span>
+          <button type="button" className="btn-primary" onClick={loadReceipts}>
+            {t('common.retry', { defaultValue: 'Retry' })}
+          </button>
+        </div>
       ) : receipts.length === 0 ? (
         <p className="alert alert--info">
           {t('taxReceipts.empty')}{' '}

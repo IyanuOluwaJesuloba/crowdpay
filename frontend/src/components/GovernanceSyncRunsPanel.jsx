@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 
 // Operator view of governance synchronization runs (#839): filterable,
@@ -134,8 +134,11 @@ export default function GovernanceSyncRunsPanel() {
   const [notice, setNotice] = useState('');
   const [syncing, setSyncing] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const requestSequence = useRef(0);
 
   const load = useCallback(() => {
+    const requestId = ++requestSequence.current;
     setLoading(true);
     setError('');
     const params = { limit: PAGE_SIZE, offset };
@@ -144,16 +147,23 @@ export default function GovernanceSyncRunsPanel() {
     return api
       .getGovernanceSyncRuns(params)
       .then((page) => {
+        if (requestId !== requestSequence.current) return;
         setRuns(page.data || []);
         setTotal(page.total || 0);
       })
-      .catch((err) => setError(actionMessage(err, 'Could not load sync runs')))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (requestId === requestSequence.current) {
+          setError(actionMessage(err, 'Could not load sync runs'));
+        }
+      })
+      .finally(() => {
+        if (requestId === requestSequence.current) setLoading(false);
+      });
   }, [offset, status, trigger]);
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, reloadKey]);
 
   async function syncNow() {
     setSyncing(true);
@@ -166,7 +176,7 @@ export default function GovernanceSyncRunsPanel() {
     } finally {
       setSyncing(false);
       setOffset(0);
-      load();
+      setReloadKey((key) => key + 1);
     }
   }
 

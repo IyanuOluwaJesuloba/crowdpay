@@ -94,15 +94,76 @@ describe('Discover page', () => {
     expect(await screen.findByText(/Fund a few campaigns/)).toBeInTheDocument();
   });
 
-  it('hides the trending section when trending campaigns fail to load', async () => {
-    mocks.api.getTrendingCampaigns.mockRejectedValueOnce(new Error('Trending failed'));
+  it('shows a local trending error and retries only trending into the carousel', async () => {
+    let resolveRetry;
+    mocks.api.getTrendingCampaigns
+      .mockRejectedValueOnce(new Error('Trending failed'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRetry = resolve;
+          })
+      );
+
+    renderWithProviders(<Discover />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Trending campaigns couldn.t be loaded/
+    );
+    expect(await screen.findByText('All campaign')).toBeInTheDocument();
+    expect(screen.queryByText(/Trending now/)).not.toBeInTheDocument();
+
+    const retry = screen.getByRole('button', { name: 'Retry trending' });
+    await userEvent.click(retry);
+
+    const pending = screen.getByRole('button', { name: 'Retrying…' });
+    expect(pending).toBeDisabled();
+    await userEvent.click(pending);
+    expect(mocks.api.getTrendingCampaigns).toHaveBeenCalledTimes(2);
+    expect(mocks.api.getCampaigns).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('All campaign')).toBeInTheDocument();
+
+    resolveRetry({ campaigns: [campaign('trending', 'Trending campaign')] });
+
+    expect(await screen.findByText('Trending campaign')).toBeInTheDocument();
+    expect(screen.getByText(/Trending now/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByText('All campaign')).toBeInTheDocument();
+  });
+
+  it('stays quiet when trending succeeds with no campaigns', async () => {
+    mocks.api.getTrendingCampaigns.mockResolvedValueOnce({ campaigns: [] });
 
     renderWithProviders(<Discover />);
 
     expect(await screen.findByText('All campaign')).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.queryByText(/Trending now/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Loading trending campaigns/)).not.toBeInTheDocument();
     });
+    expect(screen.queryByText(/Trending now/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry trending' })).not.toBeInTheDocument();
+  });
+
+  it('ignores a trending response that settles after unmount', async () => {
+    let resolveLate;
+    mocks.api.getTrendingCampaigns.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLate = resolve;
+        })
+    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const { unmount } = renderWithProviders(<Discover />);
+    await screen.findByText('All campaign');
+    unmount();
+    resolveLate({ campaigns: [campaign('late', 'Late campaign')] });
+    await Promise.resolve();
+
+    expect(screen.queryByText('Late campaign')).not.toBeInTheDocument();
+    expect(errorSpy).not.toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 
   it('announces successful embed snippet copy', async () => {

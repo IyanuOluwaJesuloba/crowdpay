@@ -41,15 +41,19 @@ class TtlCache {
       return this._inflight.get(key);
     }
 
+    const isCurrent = () => this._inflight.get(key) === promise;
+
     const promise = Promise.resolve()
-      .then(() => fn())
+      .then(() => fn({ isCurrent }))
       .then(result => {
-        this.set(key, result, ttlMs);
-        this._inflight.delete(key);
+        if (isCurrent()) {
+          this.set(key, result, ttlMs);
+          this._inflight.delete(key);
+        }
         return result;
       })
       .catch(err => {
-        this._inflight.delete(key);
+        if (isCurrent()) this._inflight.delete(key);
         throw err;
       });
 

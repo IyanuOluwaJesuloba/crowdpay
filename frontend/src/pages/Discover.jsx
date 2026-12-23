@@ -11,7 +11,7 @@
 // Wire up a route for this in App.jsx, e.g.:
 //   <Route path="/discover" element={<Discover />} />
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -65,35 +65,67 @@ const styles = {
 };
 
 function TrendingSection() {
-  const [trending, setTrending] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [state, setState] = useState({ status: 'loading', campaigns: [] });
+  const requestIdRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  useEffect(() => {
-    let cancelled = false;
+  const load = useCallback((isRetry = false) => {
+    const requestId = ++requestIdRef.current;
+    setState((prev) => ({ ...prev, status: isRetry ? 'retrying' : 'loading' }));
     api
       .getTrendingCampaigns({ limit: 10 })
       .then((data) => {
-        if (!cancelled) setTrending(data?.campaigns || []);
+        if (!mountedRef.current || requestId !== requestIdRef.current) return;
+        setState({ status: 'success', campaigns: data?.campaigns || [] });
       })
       .catch(() => {
-        if (!cancelled) setTrending([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!mountedRef.current || requestId !== requestIdRef.current) return;
+        setState({ status: 'error', campaigns: [] });
       });
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
-  if (loading) return <div style={styles.empty}>Loading trending campaigns…</div>;
-  if (!trending.length) return null;
+  useEffect(() => {
+    mountedRef.current = true;
+    load();
+    return () => {
+      mountedRef.current = false;
+      requestIdRef.current += 1;
+    };
+  }, [load]);
+
+  const { status, campaigns } = state;
+  const retrying = status === 'retrying';
+
+  if (status === 'loading') {
+    return <div style={styles.empty}>Loading trending campaigns…</div>;
+  }
+
+  if (status === 'error' || retrying) {
+    return (
+      <section style={{ marginBottom: '2.5rem' }} aria-label="Trending campaigns">
+        <div role="alert" style={styles.empty}>
+          Trending campaigns couldn&apos;t be loaded.
+        </div>
+        <button
+          type="button"
+          onClick={() => load(true)}
+          disabled={retrying}
+          aria-busy={retrying}
+          style={styles.tab(false)}
+        >
+          {retrying ? 'Retrying…' : 'Retry trending'}
+        </button>
+      </section>
+    );
+  }
+
+  if (!campaigns.length) return null;
 
   return (
     <section style={{ marginBottom: '2.5rem' }}>
       <h2 style={styles.sectionTitle}>🔥 Trending now</h2>
       <div style={styles.carousel}>
-        {trending.map((c) => (
+        {campaigns.map((c) => (
           <div key={c.id} style={styles.carouselItem}>
             <CampaignCard campaign={c} />
           </div>

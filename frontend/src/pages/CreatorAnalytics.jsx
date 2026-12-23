@@ -70,6 +70,7 @@ export default function CreatorAnalytics() {
   const [overview, setOverview] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
   const [benchmarks, setBenchmarks] = useState(null);
+  const [benchmarkError, setBenchmarkError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
@@ -80,24 +81,28 @@ export default function CreatorAnalytics() {
 
   const isCreator = user?.role === 'creator' || user?.role === 'admin';
 
+  function fetchBenchmarks() {
+    setBenchmarkError(false);
+    api
+      .getCreatorBenchmarks()
+      .then((bm) => setBenchmarks(bm))
+      .catch(() => setBenchmarkError(true));
+  }
+
   useEffect(() => {
     if (!user || !isCreator) return;
     setLoading(true);
-    Promise.all([
-      api.getCreatorAnalyticsOverview(),
-      api.getMyCampaigns({ limit: 50 }),
-      api.getCreatorBenchmarks(),
-    ])
-      .then(([ov, campRes, bm]) => {
+    Promise.all([api.getCreatorAnalyticsOverview(), api.getMyCampaigns({ limit: 50 })])
+      .then(([ov, campRes]) => {
         setOverview(ov);
         const initialCampaigns = Array.isArray(campRes) ? campRes : campRes?.data || [];
         setCampaigns(initialCampaigns);
         setCampaignPage(campRes?.pagination?.page || 1);
         setCampaignTotal(campRes?.pagination?.total ?? initialCampaigns.length);
-        setBenchmarks(bm);
       })
       .catch((err) => setError(err.message || 'Failed to load analytics'))
       .finally(() => setLoading(false));
+    fetchBenchmarks();
   }, [user, isCreator]);
 
   function loadMoreCampaigns() {
@@ -393,7 +398,19 @@ export default function CreatorAnalytics() {
         </div>
       )}
 
-      {benchmarks && !loading && benchmarkComparisons.length > 0 && (
+      {benchmarkError && !loading && (
+        <div className="campaign-card" style={{ minHeight: 'auto' }}>
+          <strong style={{ display: 'block', marginBottom: '0.4rem' }}>Platform Benchmarks</strong>
+          <p style={{ fontSize: '0.88rem', color: 'var(--color-text-hint)', marginBottom: '0.6rem' }}>
+            Benchmark data could not be loaded.
+          </p>
+          <button type="button" onClick={fetchBenchmarks}>
+            Retry
+          </button>
+        </div>
+      )}
+
+      {benchmarks && !benchmarkError && !loading && benchmarkComparisons.length > 0 && (
         <div className="campaign-card" style={{ minHeight: 'auto' }}>
           <strong style={{ display: 'block', marginBottom: '0.6rem' }}>Platform Benchmarks</strong>
           <p

@@ -158,6 +158,102 @@ describe('TeamCampaignsSection (#952)', () => {
     });
   });
 
+  it('renders separate XLM and USDC totals for mixed-asset teams, no combined percentage (#1501)', async () => {
+    apiClient.get.mockImplementation((url) =>
+      url.endsWith('/team')
+        ? Promise.resolve({
+            data: {
+              members: [
+                { ...TEAM_PAYLOAD.members[0], target_amount: 100, raised_amount: 40 },
+                {
+                  ...TEAM_PAYLOAD.members[1],
+                  target_amount: 50,
+                  raised_amount: 50,
+                  asset_type: 'USDC',
+                },
+              ],
+              totals: {
+                target_amount: null,
+                raised_amount: null,
+                progress_percent: null,
+                asset_type: null,
+                member_count: 2,
+                by_asset: {
+                  XLM: {
+                    asset_type: 'XLM',
+                    target_amount: 100,
+                    raised_amount: 40,
+                    member_count: 1,
+                    progress_percent: 40,
+                  },
+                  USDC: {
+                    asset_type: 'USDC',
+                    target_amount: 50,
+                    raised_amount: 50,
+                    member_count: 1,
+                    progress_percent: 100,
+                  },
+                },
+              },
+            },
+          })
+        : Promise.resolve({ data: {} })
+    );
+
+    render(<TeamCampaignsSection campaignId="parent-1" canManage={false} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('team-totals-asset-XLM')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('team-totals-asset-XLM').textContent).toContain('"raised":"40 XLM"');
+    expect(screen.getByTestId('team-totals-asset-XLM').textContent).toContain('"target":"100 XLM"');
+    expect(screen.getByTestId('team-totals-asset-XLM').textContent).toContain('"pct":"40.0"');
+    expect(screen.getByTestId('team-totals-asset-USDC').textContent).toContain(
+      '"raised":"50 USDC"'
+    );
+    expect(screen.getByTestId('team-totals-asset-USDC').textContent).toContain(
+      '"target":"50 USDC"'
+    );
+    expect(screen.getByTestId('team-totals-asset-USDC').textContent).toContain('"pct":"100.0"');
+    // 90 / 150 would be a meaningless combined 60.0% across units.
+    expect(screen.getByTestId('team-totals').textContent).not.toContain('"pct":"60.0"');
+  });
+
+  it('still renders one total line for single-asset teams (#1501)', async () => {
+    apiClient.get.mockImplementation((url) =>
+      url.endsWith('/team')
+        ? Promise.resolve({
+            data: {
+              members: TEAM_PAYLOAD.members,
+              totals: {
+                ...TEAM_PAYLOAD.totals,
+                asset_type: 'XLM',
+                by_asset: {
+                  XLM: {
+                    asset_type: 'XLM',
+                    target_amount: 300,
+                    raised_amount: 240,
+                    member_count: 2,
+                    progress_percent: 80,
+                  },
+                },
+              },
+            },
+          })
+        : Promise.resolve({ data: {} })
+    );
+
+    render(<TeamCampaignsSection campaignId="parent-1" canManage={false} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('team-totals-asset-XLM')).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('team-totals-asset-USDC')).toBeNull();
+    expect(screen.getByTestId('team-totals-asset-XLM').textContent).toContain('"raised":"240 XLM"');
+    expect(screen.getByTestId('team-totals-asset-XLM').textContent).toContain('"members":2');
+    expect(screen.getByTestId('team-totals-asset-XLM').textContent).toContain('"pct":"80.0"');
+  });
+
   it('surfaces service rejections when adding fails', async () => {
     const user = userEvent.setup();
     apiClient.post.mockRejectedValue({

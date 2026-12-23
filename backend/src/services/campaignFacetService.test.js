@@ -229,6 +229,69 @@ test('invalidateCampaignFacets explicitly clears facet caches and causes next ca
   assert.equal(queryCount, 10, 'Recomputed from DB after invalidation');
 });
 
+function gatedFacetClient(category, country, gate) {
+  return {
+    query: async sql => {
+      await gate;
+      if (sql.includes('GROUP BY category')) return { rows: [{ category, count: 1 }] };
+      if (sql.includes('GROUP BY country')) return { rows: [{ country, count: 1 }] };
+      return { rows: [{ count: 1 }] };
+    },
+  };
+}
+
+function gate() {
+  let open;
+  const promise = new Promise(resolve => {
+    open = resolve;
+  });
+  return { promise, open };
+}
+
+for (const order of ['before', 'after']) {
+  test(`stale facet compute settling ${order} its replacement does not repopulate facet keys or aliases`, async () => {
+    const oldGate = gate();
+    const newGate = gate();
+
+    const oldCall = getCampaignFacets({ client: gatedFacetClient('stale-cat', 'XX', oldGate.promise) });
+    await new Promise(r => setImmediate(r));
+    invalidateCampaignFacets();
+    const newCall = getCampaignFacets({ client: gatedFacetClient('fresh-cat', 'NG', newGate.promise) });
+    await new Promise(r => setImmediate(r));
+
+    if (order === 'before') {
+      oldGate.open();
+      await oldCall;
+      assert.equal(cache.get(FACETS_CACHE_KEY), undefined);
+      assert.equal(cache.get(CATEGORY_FACETS_CACHE_KEY), undefined);
+      assert.equal(cache.get(COUNTRY_FACETS_CACHE_KEY), undefined);
+      newGate.open();
+      await newCall;
+    } else {
+      newGate.open();
+      await newCall;
+      oldGate.open();
+      await oldCall;
+    }
+
+    assert.equal(cache.get(FACETS_CACHE_KEY).categories[0].category, 'fresh-cat');
+    assert.equal((await getCategoryFacets())[0].category, 'fresh-cat');
+    assert.equal((await getCountryFacets())[0].country, 'NG');
+  });
+}
+
+test('stale facet compute after invalidation with no replacement leaves aliases empty', async () => {
+  const oldGate = gate();
+  const oldCall = getCampaignFacets({ client: gatedFacetClient('stale-cat', 'XX', oldGate.promise) });
+  await new Promise(r => setImmediate(r));
+  invalidateCampaignFacets();
+  oldGate.open();
+  await oldCall;
+  assert.equal(cache.get(FACETS_CACHE_KEY), undefined);
+  assert.equal(cache.get(CATEGORY_FACETS_CACHE_KEY), undefined);
+  assert.equal(cache.get(COUNTRY_FACETS_CACHE_KEY), undefined);
+});
+
 test('GET /api/campaigns/facets sets Cache-Control header and supports cache refresh', async () => {
   let categoryName = 'initial-cat';
   let dbQueries = 0;

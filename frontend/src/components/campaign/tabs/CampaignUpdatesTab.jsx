@@ -243,7 +243,7 @@ export default function CampaignUpdatesTab({
             </article>
           ))}
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

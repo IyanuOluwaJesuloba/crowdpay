@@ -1,19 +1,78 @@
-import React from 'react';
+import React, { useId, useRef } from 'react';
 import CampaignReferralsTab from '../../CampaignReferralsTab';
 import TreasuryPanel from '../../TreasuryPanel';
 
 const BackerInsightsCard = React.lazy(() => import('../../BackerInsightsCard'));
 
+const TABS = [
+  { key: 'overview', label: 'Overview' },
+  { key: 'backers', label: 'Backers' },
+  { key: 'referrals', label: 'Referrals' },
+  { key: 'treasury', label: 'Treasury' },
+];
+
+const IDLE = { status: 'idle', data: null };
+
+function PanelMessage({ children }) {
+  return <p style={{ color: 'var(--color-text-muted)' }}>{children}</p>;
+}
+
+function PanelError({ message, retryLabel, onRetry }) {
+  return (
+    <div role="alert">
+      <p style={{ color: 'var(--color-text-muted)' }}>{message}</p>
+      <button type="button" onClick={onRetry} style={tabButtonStyle(false)}>
+        {retryLabel}
+      </button>
+    </div>
+  );
+}
+
+function hasBackerData(data) {
+  return Boolean(
+    data &&
+    (Number(data.total_backers) > 0 ||
+      data.new_backers_by_day?.length > 0 ||
+      data.top_backers?.length > 0)
+  );
+}
+
 export default function CampaignAnalyticsTab({
   campaign,
   user = null,
-  analytics = null,
+  overview = IDLE,
+  onRetryOverview,
   analyticsTab = 'overview',
   setAnalyticsTab,
-  backersAnalytics = null,
-  analyticsBackersLoading = false,
+  backers = IDLE,
+  onRetryBackers,
 }) {
+  const idPrefix = useId();
+  const tabRefs = useRef({});
+
   if (!campaign) return null;
+
+  const tabId = (key) => `${idPrefix}-analytics-tab-${key}`;
+  const panelId = (key) => `${idPrefix}-analytics-panel-${key}`;
+  const activeIndex = Math.max(
+    TABS.findIndex((t) => t.key === analyticsTab),
+    0
+  );
+  const activeKey = TABS[activeIndex].key;
+
+  const handleKeyDown = (event) => {
+    const current = TABS.findIndex((t) => tabRefs.current[t.key] === event.currentTarget);
+    let next;
+    if (event.key === 'ArrowRight') next = (current + 1) % TABS.length;
+    else if (event.key === 'ArrowLeft') next = (current - 1 + TABS.length) % TABS.length;
+    else if (event.key === 'Home') next = 0;
+    else if (event.key === 'End') next = TABS.length - 1;
+    else return;
+    event.preventDefault();
+    tabRefs.current[TABS[next].key]?.focus();
+  };
+
+  const analytics = overview.data;
 
   return (
     <div style={{ marginBottom: '2rem' }}>
@@ -21,6 +80,7 @@ export default function CampaignAnalyticsTab({
 
       <div
         role="tablist"
+        aria-label="Campaign analytics"
         style={{
           display: 'flex',
           gap: '0.5rem',
@@ -29,87 +89,42 @@ export default function CampaignAnalyticsTab({
           paddingBottom: '0.75rem',
         }}
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={analyticsTab === 'overview'}
-          onClick={() => setAnalyticsTab('overview')}
-          style={{
-            background: analyticsTab === 'overview' ? 'var(--color-accent)' : 'transparent',
-            color: analyticsTab === 'overview' ? 'var(--color-bg)' : 'var(--color-text-primary)',
-            border: '1px solid var(--color-border-light)',
-            borderRadius: '6px',
-            padding: '0.4rem 0.9rem',
-            fontWeight: 600,
-            fontSize: '0.85rem',
-            cursor: 'pointer',
-          }}
-        >
-          Overview
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={analyticsTab === 'backers'}
-          onClick={() => setAnalyticsTab('backers')}
-          style={{
-            background: analyticsTab === 'backers' ? 'var(--color-accent)' : 'transparent',
-            color: analyticsTab === 'backers' ? 'var(--color-bg)' : 'var(--color-text-primary)',
-            border: '1px solid var(--color-border-light)',
-            borderRadius: '6px',
-            padding: '0.4rem 0.9rem',
-            fontWeight: 600,
-            fontSize: '0.85rem',
-            cursor: 'pointer',
-          }}
-        >
-          Backers
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={analyticsTab === 'referrals'}
-          onClick={() => setAnalyticsTab('referrals')}
-          style={{
-            background: analyticsTab === 'referrals' ? 'var(--color-accent)' : 'transparent',
-            color: analyticsTab === 'referrals' ? 'var(--color-bg)' : 'var(--color-text-primary)',
-            border: '1px solid var(--color-border-light)',
-            borderRadius: '6px',
-            padding: '0.4rem 0.9rem',
-            fontWeight: 600,
-            fontSize: '0.85rem',
-            cursor: 'pointer',
-          }}
-        >
-          Referrals
-        </button>
-
-        <button
-          type="button"
-          role="tab"
-          aria-selected={analyticsTab === 'treasury'}
-          onClick={() => setAnalyticsTab('treasury')}
-          style={{
-            background: analyticsTab === 'treasury' ? 'var(--color-accent)' : 'transparent',
-            color: analyticsTab === 'treasury' ? 'var(--color-bg)' : 'var(--color-text-primary)',
-            border: '1px solid var(--color-border-light)',
-            borderRadius: '6px',
-            padding: '0.4rem 0.9rem',
-            fontWeight: 600,
-            fontSize: '0.85rem',
-            cursor: 'pointer',
-          }}
-        >
-          Treasury
-        </button>
+        {TABS.map(({ key, label }) => {
+          const selected = key === activeKey;
+          return (
+            <button
+              key={key}
+              ref={(el) => {
+                tabRefs.current[key] = el;
+              }}
+              type="button"
+              role="tab"
+              id={tabId(key)}
+              aria-selected={selected}
+              aria-controls={selected ? panelId(key) : undefined}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => setAnalyticsTab(key)}
+              onKeyDown={handleKeyDown}
+              style={tabButtonStyle(selected)}
+            >
+              {label}
+            </button>
+          );
+        })}
       </div>
 
-      {analyticsTab === 'overview' && (
-        <>
-          {!analytics?.dailyTotals || analytics.dailyTotals.length === 0 ? (
-            <p style={{ color: 'var(--color-text-muted)' }}>No analytics data available yet.</p>
+      <div role="tabpanel" id={panelId(activeKey)} aria-labelledby={tabId(activeKey)} tabIndex={0}>
+        {activeKey === 'overview' &&
+          (overview.status === 'error' ? (
+            <PanelError
+              message="Analytics couldn't be loaded."
+              retryLabel="Retry overview"
+              onRetry={onRetryOverview}
+            />
+          ) : overview.status !== 'success' ? (
+            <PanelMessage>Loading analytics...</PanelMessage>
+          ) : !analytics?.dailyTotals || analytics.dailyTotals.length === 0 ? (
+            <PanelMessage>No analytics data available yet.</PanelMessage>
           ) : (
             <div style={{ display: 'grid', gap: '1.5rem' }}>
               <div className="campaign-card">
@@ -124,7 +139,8 @@ export default function CampaignAnalyticsTab({
                       1
                     );
                     const barWidth = 600 / Math.max(analytics.dailyTotals.length, 1);
-                    const barHeight = Math.max(5, (Number(day.total_amount) / maxAmount) * 150);
+                    const amount = Number(day.total_amount) || 0;
+                    const barHeight = amount > 0 ? Math.max(5, (amount / maxAmount) * 150) : 0;
                     const y = 150 - barHeight;
                     const x = i * barWidth;
                     return (
@@ -184,38 +200,55 @@ export default function CampaignAnalyticsTab({
                 ))}
               </div>
             </div>
-          )}
-        </>
-      )}
+          ))}
 
-      {analyticsTab === 'backers' && (
-        <React.Suspense
-          fallback={<p style={{ color: 'var(--color-text-muted)' }}>Loading backer insights...</p>}
-        >
-          {analyticsBackersLoading ? (
-            <p style={{ color: 'var(--color-text-muted)' }}>Loading backer insights...</p>
+        {activeKey === 'backers' &&
+          (backers.status === 'error' ? (
+            <PanelError
+              message="Backer insights couldn't be loaded."
+              retryLabel="Retry backer insights"
+              onRetry={onRetryBackers}
+            />
+          ) : backers.status !== 'success' ? (
+            <PanelMessage>Loading backer insights...</PanelMessage>
+          ) : !hasBackerData(backers.data) ? (
+            <PanelMessage>No backer insights yet.</PanelMessage>
           ) : (
-            <BackerInsightsCard data={backersAnalytics} assetType={campaign.asset_type} />
-          )}
-        </React.Suspense>
-      )}
+            <React.Suspense fallback={<PanelMessage>Loading backer insights...</PanelMessage>}>
+              <BackerInsightsCard data={backers.data} assetType={campaign.asset_type} />
+            </React.Suspense>
+          ))}
 
-      {analyticsTab === 'referrals' && (
-        <CampaignReferralsTab campaignId={campaign.id} assetType={campaign.asset_type} />
-      )}
+        {activeKey === 'referrals' && (
+          <CampaignReferralsTab campaignId={campaign.id} assetType={campaign.asset_type} />
+        )}
 
-      {analyticsTab === 'treasury' && (
-        <TreasuryPanel
-          campaignId={campaign.id}
-          assetType={campaign.asset_type}
-          isAuditor={
-            Boolean(campaign.auditor_public_key) &&
-            campaign.auditor_public_key === user?.wallet_public_key
-          }
-        />
-      )}
+        {activeKey === 'treasury' && (
+          <TreasuryPanel
+            campaignId={campaign.id}
+            assetType={campaign.asset_type}
+            isAuditor={
+              Boolean(campaign.auditor_public_key) &&
+              campaign.auditor_public_key === user?.wallet_public_key
+            }
+          />
+        )}
+      </div>
     </div>
   );
+}
+
+function tabButtonStyle(active) {
+  return {
+    background: active ? 'var(--color-accent)' : 'transparent',
+    color: active ? 'var(--color-bg)' : 'var(--color-text-primary)',
+    border: '1px solid var(--color-border-light)',
+    borderRadius: '6px',
+    padding: '0.4rem 0.9rem',
+    fontWeight: 600,
+    fontSize: '0.85rem',
+    cursor: 'pointer',
+  };
 }
 
 const styles = {

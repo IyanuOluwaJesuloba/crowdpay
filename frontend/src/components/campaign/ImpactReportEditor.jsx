@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import SimpleMDEEditor from 'react-simplemde-editor';
 import DOMPurify from 'dompurify';
 import 'easymde/dist/easymde.min.css';
-import { api } from '../../services/api';
+import { apiClient } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 
 /**
@@ -24,7 +24,37 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
   const [isPublishing, setIsPublishing] = useState(false);
   const [lastSaved, setLastSaved] = useState(existingReport?.updatedAt ?? null);
   const [showPublishConfirm, setShowPublishConfirm] = useState(false);
+  // Keep the created report's ID in state (#1491): assigning to the
+  // existingReport prop binding is lost on rerender, so a later save could
+  // POST a duplicate instead of updating the same report.
+  const reportId = useRef(existingReport?.id ?? null);
+  const saveInFlight = useRef(false);
   const { showToast } = useToast();
+  const writeTabRef = useRef(null);
+  const previewTabRef = useRef(null);
+
+  // Roving-tabindex tab keyboard support: arrows/Home/End move between the
+  // Write and Preview tabs and activate the newly focused mode. Content
+  // lives in component state, so switching modes preserves it.
+  const handleTabKeyDown = (event) => {
+    const modes = ['write', 'preview'];
+    const currentIndex = modes.indexOf(tab);
+    let nextIndex = null;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % modes.length;
+    else if (event.key === 'ArrowLeft')
+      nextIndex = (currentIndex - 1 + modes.length) % modes.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = modes.length - 1;
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextMode = modes[nextIndex];
+    setTab(nextMode);
+    (nextMode === 'write' ? writeTabRef : previewTabRef).current?.focus();
+  };
+
+  useEffect(() => {
+    if (existingReport?.id) reportId.current = existingReport.id;
+  }, [existingReport?.id]);
 
   // Auto-save draft every 30 seconds
   useEffect(() => {
@@ -35,16 +65,17 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
     }, 30000);
 
     return () => clearInterval(timer);
-  }, [title, content, summary, milestones]);
+  }, [title, content, summary, milestones, campaignId, existingReport?.id]);
 
   async function saveDraft() {
-    if (!title && !content) return;
+    if (!title.trim() || !content.trim() || saveInFlight.current) return false;
 
+    saveInFlight.current = true;
     setIsSaving(true);
     try {
-      if (existingReport?.id) {
+      if (reportId.current || existingReport?.id) {
         // Update existing draft
-        await api.put(`/campaigns/${campaignId}/impact-report`, {
+        await apiClient.put(`/campaigns/${campaignId}/impact-report`, {
           title,
           content,
           summary,
@@ -52,23 +83,25 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
         });
       } else {
         // Create new draft
-        const response = await api.post(`/campaigns/${campaignId}/impact-report`, {
+        const response = await apiClient.post(`/campaigns/${campaignId}/impact-report`, {
           title,
           content,
           summary,
           milestones,
         });
-        // Update local state with new report ID
-        if (!existingReport) {
-          existingReport = { id: response.id };
-        }
+        const createdId = response?.data?.id;
+        if (!createdId) throw new Error('Draft response missing report ID');
+        reportId.current = createdId;
       }
       setLastSaved(new Date());
       showToast('Draft saved', 'success');
+      return true;
     } catch (error) {
       console.error('Failed to save draft:', error);
       showToast('Failed to save draft', 'error');
+      return false;
     } finally {
+      saveInFlight.current = false;
       setIsSaving(false);
     }
   }
@@ -98,11 +131,11 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
     }
 
     // Save draft first
-    await saveDraft();
+    if (!(await saveDraft())) return;
 
     setIsPublishing(true);
     try {
-      await api.post(`/campaigns/${campaignId}/impact-report/publish`);
+      await apiClient.post(`/campaigns/${campaignId}/impact-report/publish`);
       showToast('Impact report published successfully!', 'success');
       setShowPublishConfirm(false);
       if (onPublished) {
@@ -147,9 +180,20 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
       <h2>Create Impact Report</h2>
 
       {/* Tabs */}
-      <div style={{ display: 'flex', gap: '1rem', borderBottom: '1px solid var(--color-border)' }}>
+      <div
+        role="tablist"
+        aria-label="Impact report editor mode"
+        onKeyDown={handleTabKeyDown}
+        style={{ display: 'flex', gap: '1rem', borderBottom: '1px solid var(--color-border)' }}
+      >
         <button
           type="button"
+          role="tab"
+          id="impact-report-write-tab"
+          aria-selected={tab === 'write'}
+          aria-controls="impact-report-write-panel"
+          tabIndex={tab === 'write' ? 0 : -1}
+          ref={writeTabRef}
           onClick={() => setTab('write')}
           style={{
             background: 'none',
@@ -166,6 +210,12 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
         </button>
         <button
           type="button"
+          role="tab"
+          id="impact-report-preview-tab"
+          aria-selected={tab === 'preview'}
+          aria-controls="impact-report-preview-panel"
+          tabIndex={tab === 'preview' ? 0 : -1}
+          ref={previewTabRef}
           onClick={() => setTab('preview')}
           style={{
             background: 'none',
@@ -184,7 +234,12 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
 
       {/* Write Tab */}
       {tab === 'write' && (
-        <div style={{ marginTop: '1.5rem' }}>
+        <div
+          role="tabpanel"
+          id="impact-report-write-panel"
+          aria-labelledby="impact-report-write-tab"
+          style={{ marginTop: '1.5rem' }}
+        >
           <div style={{ marginBottom: '1.5rem' }}>
             <label
               htmlFor="report-title"
@@ -419,7 +474,12 @@ export function ImpactReportEditor({ campaignId, existingReport, onPublished }) 
 
       {/* Preview Tab */}
       {tab === 'preview' && (
-        <div style={{ marginTop: '1.5rem' }}>
+        <div
+          role="tabpanel"
+          id="impact-report-preview-panel"
+          aria-labelledby="impact-report-preview-tab"
+          style={{ marginTop: '1.5rem' }}
+        >
           <div style={{ marginBottom: '2rem' }}>
             <h2>{title || '(No title)'}</h2>
             {summary && (
