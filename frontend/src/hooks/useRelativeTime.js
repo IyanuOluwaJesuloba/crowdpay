@@ -16,7 +16,7 @@ function getRelative(date) {
   if (abs < 86400) return rtf.format(Math.round(seconds / 3600), 'hour');
   if (abs < 604800) return rtf.format(Math.round(seconds / 86400), 'day');
   // Fall back to absolute date for older events
-  return dateObj.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  return dateObj.toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 /**
@@ -42,13 +42,23 @@ export function useRelativeTime(date) {
     setLabel(getRelative(date));
 
     const intervalMs = getIntervalMs(date);
-    if (intervalMs === null) return; // timestamp is old enough to be static
+    if (intervalMs === null) return;
 
     const id = setInterval(() => {
       setLabel(getRelative(date));
     }, intervalMs);
 
     return () => clearInterval(id);
+  }, [date]);
+
+  useEffect(() => {
+    const handleLanguageChanged = () => {
+      setLabel(getRelative(date));
+    };
+    i18n.on('languageChanged', handleLanguageChanged);
+    return () => {
+      i18n.off('languageChanged', handleLanguageChanged);
+    };
   }, [date]);
 
   return label;

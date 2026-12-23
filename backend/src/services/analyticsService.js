@@ -48,12 +48,12 @@ async function getCampaignAnalytics(campaignId) {
 
   const [dailyRows, summaryRows, assetRows] = await Promise.all([
     db.query(
-      `SELECT DATE(created_at) AS day,
+      `SELECT (created_at AT TIME ZONE 'UTC')::date AS day,
               COUNT(*)::int     AS contribution_count,
               SUM(amount)       AS total_amount
        FROM contributions
        WHERE campaign_id = $1
-       GROUP BY DATE(created_at)
+       GROUP BY (created_at AT TIME ZONE 'UTC')::date
        ORDER BY day ASC`,
       [campaignId]
     ),
@@ -79,10 +79,20 @@ async function getCampaignAnalytics(campaignId) {
     ),
   ]);
 
-  // Fill zero-contribution days across the campaign duration, bounded by MAX_DAILY_BUCKETS
-  const start = new Date(campaign.created_at);
-  const end = campaign.deadline ? new Date(campaign.deadline) : new Date();
-  const totalDays = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1;
+  // Fill zero-contribution days across the campaign duration, bounded by MAX_DAILY_BUCKETS, using consistent UTC calendar-day boundaries
+  const parseUtcDateOnly = (val) => {
+    if (!val) return null;
+    const d = new Date(val);
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  };
+
+  const startRaw = new Date(campaign.created_at);
+  const endRaw = campaign.deadline ? new Date(campaign.deadline) : new Date();
+
+  const start = parseUtcDateOnly(startRaw);
+  const end = parseUtcDateOnly(endRaw);
+
+  const totalDays = Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1;
 
   // If the campaign spans more than MAX_DAILY_BUCKETS days, clamp to the most recent window
   const effectiveStart =
@@ -90,11 +100,24 @@ async function getCampaignAnalytics(campaignId) {
       ? new Date(end.getTime() - (MAX_DAILY_BUCKETS - 1) * 24 * 60 * 60 * 1000)
       : start;
 
-  const byDay = Object.fromEntries(dailyRows.rows.map(r => [r.day.toISOString().slice(0, 10), r]));
+  const formatUtcDateKey = (d) => d.toISOString().slice(0, 10);
+
+  const byDay = Object.fromEntries(
+    dailyRows.rows.map(r => {
+      const key = r.day instanceof Date ? formatUtcDateKey(parseUtcDateOnly(r.day)) : String(r.day).slice(0, 10);
+      return [key, r];
+    })
+  );
+
   const buckets = [];
   for (let d = new Date(effectiveStart); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
-    const key = d.toISOString().slice(0, 10);
-    buckets.push(byDay[key] ?? { day: key, contribution_count: 0, total_amount: '0' });
+    const key = formatUtcDateKey(d);
+    const row = byDay[key];
+    buckets.push({
+      day: key,
+      contribution_count: row ? row.contribution_count : 0,
+      total_amount: row ? row.total_amount : '0',
+    });
   }
 
   return {

@@ -1,11 +1,10 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
+import i18n from 'i18next';
 import { useRelativeTime } from '../hooks/useRelativeTime';
 import RelativeTime from '../components/RelativeTime';
 
-// Helper component to test useRelativeTime hook
-// eslint-disable-next-line no-unused-vars
 function HookTestComponent({ date }) {
   const label = useRelativeTime(date);
   return <span data-testid="hook-label">{label}</span>;
@@ -18,13 +17,13 @@ describe('useRelativeTime Hook & RelativeTime Component', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    i18n.changeLanguage('en');
   });
 
   it('renders relative time for recent events', () => {
     const now = Date.now();
     vi.setSystemTime(now);
 
-    // 10 seconds ago
     const tenSecsAgo = new Date(now - 10000).toISOString();
     render(<RelativeTime date={tenSecsAgo} />);
 
@@ -40,21 +39,18 @@ describe('useRelativeTime Hook & RelativeTime Component', () => {
     const now = Date.now();
     vi.setSystemTime(now);
 
-    // 5 minutes ago
     const fiveMinAgo = new Date(now - 5 * 60 * 1000).toISOString();
     const { rerender } = render(<RelativeTime date={fiveMinAgo} />);
 
     const expectedMin = new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-5, 'minute');
     expect(screen.getByRole('time').textContent).toBe(expectedMin);
 
-    // 3 hours ago
     const threeHoursAgo = new Date(now - 3 * 3600 * 1000).toISOString();
     rerender(<RelativeTime date={threeHoursAgo} />);
 
     const expectedHour = new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-3, 'hour');
     expect(screen.getByRole('time').textContent).toBe(expectedHour);
 
-    // 2 days ago
     const twoDaysAgo = new Date(now - 2 * 24 * 3600 * 1000).toISOString();
     rerender(<RelativeTime date={twoDaysAgo} />);
 
@@ -62,21 +58,54 @@ describe('useRelativeTime Hook & RelativeTime Component', () => {
     expect(screen.getByRole('time').textContent).toBe(expectedDay);
   });
 
-  it('falls back to absolute short date for events older than 7 days', () => {
+  it('falls back to absolute short date for events older than 7 days using active locale', () => {
     const now = Date.now();
     vi.setSystemTime(now);
 
-    // 8 days ago
     const eightDaysAgo = new Date(now - 8 * 24 * 3600 * 1000).toISOString();
     render(<RelativeTime date={eightDaysAgo} />);
     const el = screen.getByRole('time');
     expect(el.textContent).toBe(
-      new Date(eightDaysAgo).toLocaleDateString(undefined, {
+      new Date(eightDaysAgo).toLocaleDateString('en', {
         month: 'short',
         day: 'numeric',
         year: 'numeric',
       })
     );
+  });
+
+  it('updates relative and absolute dates immediately upon language switch', async () => {
+    const now = Date.now();
+    vi.setSystemTime(now);
+
+    const tenSecsAgo = new Date(now - 10000).toISOString();
+    const eightDaysAgo = new Date(now - 8 * 24 * 3600 * 1000).toISOString();
+
+    const { rerender } = render(
+      <div>
+        <div data-testid="recent"><RelativeTime date={tenSecsAgo} /></div>
+        <div data-testid="old"><RelativeTime date={eightDaysAgo} /></div>
+      </div>
+    );
+
+    const recentEl = screen.getByTestId('recent').querySelector('time');
+    const oldEl = screen.getByTestId('old').querySelector('time');
+
+    const expectedEnRecent = new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(-10, 'second');
+    const expectedEnOld = new Date(eightDaysAgo).toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric' });
+
+    expect(recentEl.textContent).toBe(expectedEnRecent);
+    expect(oldEl.textContent).toBe(expectedEnOld);
+
+    await act(async () => {
+      await i18n.changeLanguage('fr');
+    });
+
+    const expectedFrRecent = new Intl.RelativeTimeFormat('fr', { numeric: 'auto' }).format(-10, 'second');
+    const expectedFrOld = new Date(eightDaysAgo).toLocaleDateString('fr', { month: 'short', day: 'numeric', year: 'numeric' });
+
+    expect(recentEl.textContent).toBe(expectedFrRecent);
+    expect(oldEl.textContent).toBe(expectedFrOld);
   });
 
   it('updates the time label automatically every 30 seconds', () => {
@@ -90,7 +119,6 @@ describe('useRelativeTime Hook & RelativeTime Component', () => {
     const expectedNow = new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(0, 'second');
     expect(el.textContent).toBe(expectedNow);
 
-    // Advance time by 30 seconds
     act(() => {
       vi.advanceTimersByTime(30000);
     });

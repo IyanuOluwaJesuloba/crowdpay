@@ -62,6 +62,7 @@ function StatusPill({ status }) {
 }
 
 export default function TransactionHistory({ campaignId, isCreator }) {
+  const [currentCampaignId, setCurrentCampaignId] = useState(campaignId);
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -69,18 +70,41 @@ export default function TransactionHistory({ campaignId, isCreator }) {
   const [hasMore, setHasMore] = useState(false);
 
   useEffect(() => {
-    if (!isCreator) return;
+    if (campaignId !== currentCampaignId) {
+      setCurrentCampaignId(campaignId);
+      setLimit(PAGE_SIZE);
+      setRecords([]);
+      setError('');
+      setHasMore(false);
+    }
+  }, [campaignId, currentCampaignId]);
+
+  useEffect(() => {
+    if (!isCreator || !campaignId) return;
+    let active = true;
     setLoading(true);
     setError('');
     api
       .getStellarTransactions({ campaignId, limit: limit + 1 })
       .then((data) => {
+        if (!active) return;
         const rows = Array.isArray(data) ? data : data.transactions || [];
         setHasMore(rows.length > limit);
         setRecords(rows.slice(0, limit));
       })
-      .catch((err) => setError(err.message || 'Could not load transaction history.'))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (!active) return;
+        setError(err.message || 'Could not load transaction history.');
+        if (limit === PAGE_SIZE) {
+          setRecords([]);
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [campaignId, isCreator, limit]);
 
   if (!isCreator) return null;
