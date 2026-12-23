@@ -220,6 +220,23 @@ export default function TeamCampaignsSection({ campaignId, canManage }) {
   }
 
   const firstAsset = team.members[0]?.asset_type;
+  // Per-asset rollups (#1501): amounts in different units (e.g. XLM vs
+  // USDC) are shown as separate totals, never one combined percentage.
+  // Mixed-asset teams return null combined totals with groups in
+  // totals.by_asset; single-asset and older payloads keep the combined
+  // shape, which is rendered as its one asset group.
+  const assetTotals =
+    team.totals.by_asset && Object.keys(team.totals.by_asset).length > 0
+      ? Object.values(team.totals.by_asset)
+      : [
+          {
+            asset_type: team.totals.asset_type || firstAsset,
+            target_amount: team.totals.target_amount,
+            raised_amount: team.totals.raised_amount,
+            member_count: team.totals.member_count,
+            progress_percent: team.totals.progress_percent ?? 0,
+          },
+        ];
   const addable = myCampaigns
     ? myCampaigns.filter(
         (candidate) =>
@@ -242,14 +259,20 @@ export default function TeamCampaignsSection({ campaignId, canManage }) {
         <strong style={{ display: 'block', marginBottom: '0.4rem' }}>
           {t('teamFundraising.teamTotal')}
         </strong>
-        <div style={{ fontSize: '0.85rem', color: 'var(--color-text-hint)' }}>
-          {t('teamFundraising.totals', {
-            raised: formatAmount(team.totals.raised_amount, firstAsset),
-            target: formatAmount(team.totals.target_amount, firstAsset),
-            members: team.totals.member_count,
-            pct: team.totals.progress_percent.toFixed(1),
-          })}
-        </div>
+        {assetTotals.map((group) => (
+          <div
+            key={group.asset_type || 'total'}
+            style={{ fontSize: '0.85rem', color: 'var(--color-text-hint)' }}
+            data-testid={`team-totals-asset-${group.asset_type || 'total'}`}
+          >
+            {t('teamFundraising.totals', {
+              raised: formatAmount(group.raised_amount, group.asset_type),
+              target: formatAmount(group.target_amount, group.asset_type),
+              members: group.member_count,
+              pct: Number(group.progress_percent || 0).toFixed(1),
+            })}
+          </div>
+        ))}
       </div>
 
       <div

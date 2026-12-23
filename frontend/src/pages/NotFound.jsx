@@ -1,13 +1,25 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 export default function NotFound() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { t } = useTranslation();
 
   const handleGoBack = () => {
-    navigate(-1);
+    // A direct visit to an invalid route has no in-app entry to return to:
+    // react-router marks that first location with the "default" key and the
+    // browser history index stays at 0. Fall back home instead of leaving
+    // the app (or doing nothing) via navigate(-1).
+    const historyIndex = window.history.state?.idx;
+    const hasInAppHistory =
+      location.key !== 'default' || (typeof historyIndex === 'number' && historyIndex > 0);
+    if (hasInAppHistory) {
+      navigate(-1);
+    } else {
+      navigate('/');
+    }
   };
 
   return (
@@ -38,10 +50,20 @@ export default function NotFound() {
         <button type="button" className="btn-primary" onClick={handleGoBack}>
           {t('notFound.goBack')}
         </button>
-        <Link to="/">
-          <button type="button" className="btn-secondary">
-            {t('notFound.backHome')}
-          </button>
+        <Link
+          to="/"
+          className="btn-secondary"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '0.6rem 1.2rem',
+            borderRadius: '8px',
+            fontSize: '0.95rem',
+            textDecoration: 'none',
+          }}
+        >
+          {t('notFound.backHome')}
         </Link>
       </div>
     </main>
