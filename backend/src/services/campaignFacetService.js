@@ -97,10 +97,12 @@ async function getCampaignFacets({
 
   const facets = await cache.wrap(
     FACETS_CACHE_KEY,
-    async () => {
+    async ({ isCurrent }) => {
       const computed = await computeCampaignFacets(client);
-      cache.set(CATEGORY_FACETS_CACHE_KEY, computed.categories, ttlMs);
-      cache.set(COUNTRY_FACETS_CACHE_KEY, computed.countries, ttlMs);
+      if (isCurrent()) {
+        cache.set(CATEGORY_FACETS_CACHE_KEY, computed.categories, ttlMs);
+        cache.set(COUNTRY_FACETS_CACHE_KEY, computed.countries, ttlMs);
+      }
       return computed;
     },
     ttlMs

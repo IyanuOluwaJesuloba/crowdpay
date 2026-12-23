@@ -33,6 +33,7 @@ import CampaignCommentsTab from '../components/campaign/tabs/CampaignCommentsTab
 import CampaignDataRoom from '../components/CampaignDataRoom';
 import CampaignTeamTab from '../components/campaign/tabs/CampaignTeamTab';
 import CampaignAnalyticsTab from '../components/campaign/tabs/CampaignAnalyticsTab';
+import useCampaignAnalyticsPanels from '../hooks/useCampaignAnalyticsPanels';
 import CampaignContributionsTab from '../components/campaign/tabs/CampaignContributionsTab';
 import CampaignEditModal from '../components/campaign/CampaignEditModal';
 import CampaignShareBar from '../components/campaign/CampaignShareBar';
@@ -209,10 +210,7 @@ export default function Campaign() {
   const [deleteError, setDeleteError] = useState('');
 
   // Analytics state
-  const [analytics, setAnalytics] = useState(null);
   const [analyticsTab, setAnalyticsTab] = useState('overview');
-  const [backersAnalytics, setBackersAnalytics] = useState(null);
-  const [analyticsBackersLoading, setAnalyticsBackersLoading] = useState(false);
   const [referralLeaderboard, setReferralLeaderboard] = useState([]);
 
   // Refund state
@@ -252,7 +250,19 @@ export default function Campaign() {
     ? `${typeof window !== 'undefined' ? window.location.origin : ''}/campaigns/${id}?ref=${campaign.referral_code}`
     : null;
 
-  // Load team members and analytics when role allows
+  const {
+    overview: analyticsOverview,
+    backers: analyticsBackers,
+    retryOverview,
+    retryBackers,
+  } = useCampaignAnalyticsPanels({
+    campaignId: id,
+    enabled: canViewAnalytics,
+    analyticsTab,
+    refreshKey: campaign,
+  });
+
+  // Load team members when role allows
   useEffect(() => {
     if (!campaign || !id) return;
     if (canManageTeam) {
@@ -263,29 +273,7 @@ export default function Campaign() {
     } else {
       setMembers([]);
     }
-    if (canViewAnalytics) {
-      api
-        .getCampaignAnalytics(id)
-        .then(setAnalytics)
-        .catch(() => setAnalytics(null));
-    } else {
-      setAnalytics(null);
-    }
-  }, [id, canManageTeam, canViewAnalytics, campaign]);
-
-  // Load backer insights when analytics tab is 'backers'
-  useEffect(() => {
-    if (!id || analyticsTab !== 'backers') {
-      setBackersAnalytics(null);
-      return;
-    }
-    setAnalyticsBackersLoading(true);
-    api
-      .getCampaignBackerInsights(id)
-      .then(setBackersAnalytics)
-      .catch(() => setBackersAnalytics(null))
-      .finally(() => setAnalyticsBackersLoading(false));
-  }, [id, analyticsTab]);
+  }, [id, canManageTeam, campaign]);
 
   // Load referral leaderboard for owner
   useEffect(() => {
@@ -1197,11 +1185,12 @@ export default function Campaign() {
         <CampaignAnalyticsTab
           campaign={campaign}
           user={user}
-          analytics={analytics}
+          overview={analyticsOverview}
+          onRetryOverview={retryOverview}
           analyticsTab={analyticsTab}
           setAnalyticsTab={setAnalyticsTab}
-          backersAnalytics={backersAnalytics}
-          analyticsBackersLoading={analyticsBackersLoading}
+          backers={analyticsBackers}
+          onRetryBackers={retryBackers}
         />
       )}
 
