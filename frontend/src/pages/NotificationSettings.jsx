@@ -89,6 +89,8 @@ export default function NotificationSettings() {
     category_digest: true,
   });
   const prefsRef = useRef(prefs);
+  const confirmedPrefsRef = useRef(prefs);
+  const pendingPreferenceUpdates = useRef(0);
   const preferenceRevision = useRef(0);
   const preferenceUpdateQueue = useRef(Promise.resolve());
   // Per-campaign overrides (#961). `campaignOverrides` only ever holds rows for
@@ -101,11 +103,18 @@ export default function NotificationSettings() {
 
   const loadPreferences = useCallback(async () => {
     const revisionAtRequest = preferenceRevision.current;
+    const hadPendingUpdates = pendingPreferenceUpdates.current > 0;
     try {
       const data = await api.getNotificationPreferences();
-      if (data && preferenceRevision.current === revisionAtRequest) {
+      if (
+        data &&
+        !hadPendingUpdates &&
+        pendingPreferenceUpdates.current === 0 &&
+        preferenceRevision.current === revisionAtRequest
+      ) {
         const nextPrefs = { ...prefsRef.current, ...data };
         prefsRef.current = nextPrefs;
+        confirmedPrefsRef.current = nextPrefs;
         setPrefs(nextPrefs);
       }
     } catch (err) {
@@ -140,14 +149,22 @@ export default function NotificationSettings() {
   const savePreferences = (newPrefs, successMessage) => {
     prefsRef.current = newPrefs;
     setPrefs(newPrefs);
-    preferenceRevision.current += 1;
+    const revision = ++preferenceRevision.current;
+    pendingPreferenceUpdates.current += 1;
 
     preferenceUpdateQueue.current = preferenceUpdateQueue.current.then(async () => {
       try {
         await api.updateNotificationPreference(newPrefs);
+        confirmedPrefsRef.current = newPrefs;
         if (successMessage) toast(successMessage, 'success');
       } catch (err) {
         toast(err.message || 'Failed to save preference', 'error');
+        if (preferenceRevision.current === revision) {
+          prefsRef.current = confirmedPrefsRef.current;
+          setPrefs(confirmedPrefsRef.current);
+        }
+      } finally {
+        pendingPreferenceUpdates.current -= 1;
       }
     });
   };
