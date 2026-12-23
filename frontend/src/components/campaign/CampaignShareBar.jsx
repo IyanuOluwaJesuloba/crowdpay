@@ -32,12 +32,12 @@ export default function CampaignShareBar({ campaign, referralUrl, toast }) {
           }}
           onClick={async () => {
             try {
-              api.trackShare(campaign.id, 'native').catch(() => {});
               await navigator.share({
                 title: campaign.title,
                 text: campaign.description,
                 url: referralUrl || window.location.href,
               });
+              api.trackShare(campaign.id, 'native').catch(() => {});
             } catch (err) {
               if (err.name !== 'AbortError') {
                 toast?.('Could not share this campaign. Please try again.', 'error');
