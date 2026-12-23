@@ -870,6 +870,23 @@ export default function CreateCampaign() {
   }
 
   const milestoneTotal = milestonePercentTotal(form.milestones);
+  const milestoneDifference = 100 - milestoneTotal;
+  const milestoneIsAllocated = Math.abs(milestoneDifference) <= 0.0001;
+  const milestoneAllocationHint = milestoneIsAllocated
+    ? t('createCampaign.milestoneAllocationComplete', 'Milestone allocation totals 100%.')
+    : t(
+        milestoneDifference < 0
+          ? 'createCampaign.milestoneAllocationOver'
+          : 'createCampaign.milestoneAllocationRemaining',
+        {
+          defaultValue:
+            milestoneDifference < 0
+              ? '{{allocated}}% allocated. Reduce by {{difference}}% to reach 100%.'
+              : '{{allocated}}% allocated, {{difference}}% remaining.',
+          allocated: milestoneTotal.toLocaleString(),
+          difference: Math.abs(milestoneDifference).toLocaleString(),
+        }
+      );
 
   return (
     <main className="container page-mid" style={{ paddingTop: '1.75rem', paddingBottom: '3rem' }}>
@@ -1744,7 +1761,7 @@ export default function CreateCampaign() {
                   style={{
                     fontSize: '0.85rem',
                     color:
-                      milestoneTotal === 100 || form.milestones.length === 0
+                      milestoneIsAllocated || form.milestones.length === 0
                         ? 'var(--color-success-text)'
                         : 'var(--color-warning-text)',
                   }}
@@ -1810,34 +1827,32 @@ export default function CreateCampaign() {
                       />
                     </div>
                     <div className="form-stack" style={{ marginTop: '0.75rem' }}>
-                      <label className="label-strong">{t('createCampaign.milestoneRelease')}</label>
+                      <label className="label-strong" htmlFor={`milestone-release-${index}`}>
+                        {t('createCampaign.milestoneRelease')}
+                      </label>
                       <input
                         type="number"
                         inputMode="decimal"
                         min="0.01"
                         step="0.01"
+                        id={`milestone-release-${index}`}
+                        aria-describedby={`milestone-allocation-${index}`}
                         value={milestone.release_percentage}
                         onChange={(e) =>
                           setMilestoneField(index, 'release_percentage', e.target.value)
                         }
                         placeholder={t('createCampaign.milestoneReleasePlaceholder')}
                       />
-                      {(() => {
-                        const remaining = 100 - milestoneTotal;
-                        if (milestoneTotal === 100) {
-                          return (
-                            <small style={{ color: 'var(--color-success-text)' }}>
-                              100% allocated — ready to submit.
-                            </small>
-                          );
-                        }
-                        return (
-                          <small style={{ color: 'var(--color-text-hint)' }}>
-                            {milestoneTotal.toLocaleString()}% allocated,{' '}
-                            {remaining.toLocaleString()}% remaining.
-                          </small>
-                        );
-                      })()}
+                      <small
+                        id={`milestone-allocation-${index}`}
+                        style={{
+                          color: milestoneIsAllocated
+                            ? 'var(--color-success-text)'
+                            : 'var(--color-text-hint)',
+                        }}
+                      >
+                        {milestoneAllocationHint}
+                      </small>
                     </div>
                   </div>
                 ))}
